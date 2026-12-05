@@ -1,0 +1,73 @@
+# Majistral Stok
+
+Eczane için majistral hammadde stok ve maliyet programı (Electron + Supabase).
+
+- **Faturalar:** Alış faturası girilir. Her kalem; parti no ve SKT ile birlikte stoğa **parti** olarak eklenir. Birim maliyet (iskonto ve KDV dahil) otomatik hesaplanır.
+- **Majistral Hazırla:** Kullandığınız maddeleri ve miktarlarını girersiniz. Maliyet, her maddenin **son alış fiyatından** anında hesaplanır. Kaydettiğinizde miktarlar SKT'si en yakın partiden başlayarak stoktan düşülür. SKT'si geçmiş partiler majistralde kullanılmaz.
+- **Satış fiyatı ve kâr:** Kâr oranı girerseniz satış fiyatı hesaplanır. Satış fiyatını elle yazarsanız kâr oranı ona göre güncellenir.
+- **Şablonlar:** Sık yaptığınız formülleri kaydedip tek tıkla yüklersiniz. Farklı miktar hazırlayacaksanız "Miktarları ölçekle" ile oranlar korunur.
+- **Stok:** Elinizde ne kadar olduğu, son alış fiyatı, stok değeri, en yakın SKT, kritik seviye uyarısı. Madde detayında partiler ve tüm hareketler (kim, ne zaman) görünür.
+- **Stok düzeltme:** Fire, imha, kırılma, sayım eksiği veya sayım fazlası.
+- **İptal:** Yanlış girilen majistral iptal edilirse düşülen miktarlar aynı partilere geri eklenir.
+- **Çok kullanıcı:** Siz ve çalışanlarınız kendi e-postanızla giriş yaparsınız. Her kayıtta kimin girdiği tutulur.
+
+---
+
+## Kurulum (bir kez)
+
+### 1) Supabase projesi
+1. https://supabase.com → **New project** (veresiye programından ayrı, yeni bir proje önerilir).
+2. Sol menü **SQL Editor → New query** → `supabase/schema.sql` dosyasının tamamını yapıştırın → **Run**.
+3. **Authentication → Sign In / Providers**: Email açık kalsın, **"Allow new users to sign up" kapatın.** Böylece yalnızca sizin eklediğiniz kişiler girebilir.
+4. **Authentication → Users → Add user → Create new user**: kendiniz ve her çalışan için e-posta ve şifre girin (**Auto Confirm User** işaretli olsun).
+
+### 2) Bağlantı bilgileri
+**Project Settings → API** (veya **Data API**) sayfasından:
+- Project URL
+- `anon` `public` anahtarı
+
+Bu bilgileri `src/config.js` dosyasına yazın.
+
+### 3) Çalıştırma
+Bilgisayarda Node.js kurulu olmalı. Proje klasöründe:
+```
+npm install
+npm start
+```
+
+### 4) Kurulum dosyası (.exe) üretme
+```
+npm run dist
+```
+`dist` klasöründe `Majistral Stok Setup x.x.x.exe` oluşur. Bunu eczanedeki diğer bilgisayarlara kurabilirsiniz.
+
+### 5) Otomatik güncelleme
+Kod GitHub'da: https://github.com/veyseleczakarsu-dotcom/majistral-stok
+1. Kurulum dosyasını **Releases** sayfasından indirip kurun (`Majistral Stok Setup x.x.x.exe`).
+2. Yeni sürüm için `package.json` içindeki `version` artırılır ve `v1.0.1` gibi bir etiket gönderilir.
+   GitHub, Windows kurulum dosyasını kendisi üretip Releases'e koyar.
+3. Kurulu programlar açılışta yeni sürümü indirir ve yeniden başlatmayı sorar.
+
+---
+
+## Kullanım ipuçları
+
+- **Birimler:** Her maddenin bir stok birimi vardır (g, mg, ml, adet). Majistralde miktarı bu birimle girersiniz.
+- **Faturada ambalaj:** 500 g'lık 2 kavanoz → *Ambalaj adedi* 2, *Ambalaj içeriği* 500. Program 1000 g stoğa ekler ve 1 g maliyetini hesaplar.
+- **Ondalık:** Virgül veya nokta kullanabilirsiniz (2,5 veya 2.5).
+- **Kap, etiket:** Stokta tutmak istiyorsanız "adet" birimli madde olarak ekleyin ve majistrale satır olarak girin. Tutmuyorsanız "Ek maliyet" alanına yazın.
+- **Fatura silme:** İçindeki ürünlerden hiç kullanılmadıysa silinebilir. Kullanıldıysa önce ilgili majistralleri iptal edin veya stok düzeltmesi yapın.
+- **Madde silme:** Hareketi olan madde silinemez, "Pasife al" kullanılır. Pasif maddeler listelerde ve seçimlerde çıkmaz.
+
+## Klasör yapısı
+```
+main.js / preload.js     Electron ana süreç, otomatik güncelleme
+src/index.html           Arayüz
+src/styles.css
+src/config.js            Supabase bağlantı bilgileri
+src/js/util.js           Biçimlendirme, pencereler
+src/js/api.js            Veritabanı işlemleri
+src/js/kalem-editor.js   Madde + miktar tablosu
+src/js/pages/*.js        Ekranlar
+supabase/schema.sql      Veritabanı şeması
+```
