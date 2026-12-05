@@ -99,6 +99,7 @@ Pages.faturaYeni = {
     Store.tedarikcileriYukle();
     const kdvVars = parseNum(Store.ayarlar.kdv_orani);
     let kirli = false;
+    App.isDirty = () => kirli;
     App.guard = async () => !kirli || confirmDialog('Kaydedilmemiş fatura bilgileri kaybolacak. Çıkmak istiyor musunuz?', { okLabel: 'Çık', danger: true });
 
     el.innerHTML = `

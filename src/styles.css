@@ -149,3 +149,6 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color:
 .pk-liste .btn { padding: 16px 10px; font-size: 16px; }
 .personel-satir { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
 #personel-kilit { position: fixed; inset: 0; z-index: 40; height: auto; }
+
+.guncelleme { background: rgba(255,255,255,.1); border-radius: 8px; padding: 8px; font-size: 12px; color: #dff1ee; }
+.guncelleme .btn { margin-top: 6px; width: 100%; color: #dff1ee; border-color: rgba(255,255,255,.25); background: transparent; }

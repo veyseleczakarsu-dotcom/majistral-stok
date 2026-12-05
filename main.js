@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, Menu, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu } = require('electron');
 const path = require('path');
 
 let autoUpdater = null;
@@ -40,27 +40,35 @@ function createWindow() {
   });
 }
 
+/*
+ * Arka planda güncelleme:
+ * - Yeni sürüm sessizce indirilir, kimseye soru sorulmaz.
+ * - Program kapatılınca kendiliğinden yüklenir.
+ * - Program gün boyu açık kalıyorsa: ekran boşta iken (personel seçim ekranında,
+ *   kaydedilmemiş iş yokken) arayüz isteğiyle sessizce yüklenip yeniden açılır.
+ */
+let indirilenSurum = null;
+
 function setupUpdater() {
   if (!app.isPackaged || !autoUpdater) return;
   autoUpdater.autoDownload = true;
-  autoUpdater.on('update-downloaded', async (info) => {
-    const r = await dialog.showMessageBox(win, {
-      type: 'info',
-      buttons: ['Şimdi yeniden başlat', 'Sonra'],
-      defaultId: 0,
-      cancelId: 1,
-      title: 'Güncelleme hazır',
-      message: `Majistral Stok'un yeni sürümü (${info.version}) indirildi.`,
-      detail: 'Program yeniden başlatıldığında güncelleme yüklenecek.'
-    });
-    if (r.response === 0) autoUpdater.quitAndInstall();
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('update-downloaded', (info) => {
+    indirilenSurum = info.version;
+    if (win && !win.isDestroyed()) win.webContents.send('update-ready', info.version);
   });
   autoUpdater.on('error', (err) => console.error('Güncelleme hatası:', err?.message || err));
-  autoUpdater.checkForUpdates().catch(() => {});
-  setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 4 * 60 * 60 * 1000);
+  const kontrol = () => autoUpdater.checkForUpdates().catch(() => {});
+  kontrol();
+  setInterval(kontrol, 60 * 60 * 1000);   // saatte bir kontrol
 }
 
 ipcMain.handle('app-version', () => app.getVersion());
+ipcMain.handle('update-status', () => indirilenSurum);
+ipcMain.handle('install-update', () => {
+  if (indirilenSurum && autoUpdater) setImmediate(() => autoUpdater.quitAndInstall(true, true));
+  return !!indirilenSurum;
+});
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

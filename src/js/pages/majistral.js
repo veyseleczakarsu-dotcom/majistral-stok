@@ -14,6 +14,7 @@ Pages.majistral = {
     let satisElle = false;
     let aktifSablon = null;
     let kirli = false;
+    App.isDirty = () => kirli;
     App.guard = async () => !kirli || confirmDialog('Kaydedilmemiş majistral bilgileri kaybolacak. Çıkmak istiyor musunuz?', { okLabel: 'Çık', danger: true });
 
     el.innerHTML = `

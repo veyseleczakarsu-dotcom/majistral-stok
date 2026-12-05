@@ -4,10 +4,12 @@
 const App = {
   current: null,
   guard: null,      // kaydedilmemiş değişiklik varsa sayfadan çıkmadan önce sorar
+  isDirty: null,    // sayfada kaydedilmemiş iş var mı (soru sormadan)
   _token: 0,
 
   async init() {
     window.appInfo?.version().then(v => { $('#version').textContent = 'Sürüm ' + v; }).catch(() => {});
+    Guncelleme.baslat();
 
     if (!CONFIG_OK) {
       document.body.innerHTML = `<div class="login"><div class="login-card"><div class="brand-big">⚗️ Majistral Stok</div>
@@ -86,6 +88,7 @@ const App = {
   async go(page, params = {}) {
     if (this.guard && !(await this.guard())) return;
     this.guard = null;
+    this.isDirty = null;
     const p = Pages[page];
     if (!p) return;
     this.current = page;
@@ -128,6 +131,7 @@ const Personel = {
     $('#personel-kilit').classList.remove('hidden');
     $('#pk-aciklama').textContent = mesaj || 'Kim çalışıyor? İşlemler seçtiğiniz kişinin adıyla kaydedilir.';
     this.ciz();
+    Guncelleme.bostaYukle();
   },
 
   ciz() {
@@ -181,6 +185,38 @@ const Personel = {
         this.goster('15 dakika işlem yapılmadığı için ekran kilitlendi. Devam etmek için kim olduğunuzu seçin.');
       }
     }, 30 * 1000);
+  }
+};
+
+/* Arka plan güncellemesi: indirilen sürüm, ekran boştayken sessizce yüklenir. */
+const Guncelleme = {
+  hazir: null,
+
+  baslat() {
+    if (!window.appInfo?.onUpdateReady) return;
+    window.appInfo.onUpdateReady(v => this.hazirOldu(v));
+    window.appInfo.updateStatus().then(v => { if (v) this.hazirOldu(v); }).catch(() => {});
+  },
+
+  hazirOldu(v) {
+    this.hazir = v;
+    const box = $('#guncelleme');
+    box.classList.remove('hidden');
+    box.innerHTML = `🔄 Yeni sürüm (${esc(v)}) indirildi. Program kapanınca ya da boşta kalınca kendiliğinden yüklenecek.
+      <button class="btn sm" id="guncelle-simdi">Şimdi yükle</button>`;
+    $('#guncelle-simdi').onclick = async () => {
+      if (App.guard && !(await App.guard())) return;
+      window.appInfo.installUpdate();
+    };
+    this.bostaYukle();
+  },
+
+  // Personel seçim ekranı açıksa ve kaydedilmemiş iş yoksa hemen yükle
+  bostaYukle() {
+    if (!this.hazir) return;
+    const kilitAcik = !$('#personel-kilit').classList.contains('hidden');
+    const kirli = App.isDirty ? App.isDirty() : false;
+    if ((kilitAcik || !Store.personel) && !kirli) window.appInfo.installUpdate();
   }
 };
 
