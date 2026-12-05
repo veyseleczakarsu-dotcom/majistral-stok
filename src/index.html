@@ -12,7 +12,7 @@
   <div id="login-view" class="login hidden">
     <form id="login-form" class="login-card" autocomplete="on">
       <div class="brand-big">⚗️ Majistral Stok</div>
-      <p class="muted">Eczane hesabınızla giriş yapın</p>
+      <p class="muted">Eczane hesabıyla giriş yapın. Bu bilgisayarda bir kez yapmanız yeterlidir.</p>
       <label>E-posta<input class="in" type="email" id="login-email" required autocomplete="username"></label>
       <label>Şifre<input class="in" type="password" id="login-pass" required autocomplete="current-password"></label>
       <button class="btn primary block" type="submit" id="login-btn">Giriş yap</button>
@@ -34,6 +34,8 @@
         <button class="nav-btn" data-page="ayarlar">⚙️ Ayarlar</button>
       </nav>
       <div class="sidebar-foot">
+        <div class="aktif-personel">👤 <b id="aktif-personel"></b>
+          <button class="btn ghost sm" id="personel-degistir">Değiştir</button></div>
         <div id="user-email" class="user"></div>
         <button class="btn ghost sm" id="logout">Çıkış yap</button>
         <div id="version" class="muted small"></div>
@@ -46,6 +48,20 @@
       </header>
       <section id="page" class="page"></section>
     </main>
+  </div>
+
+  <!-- PERSONEL SEÇİMİ (açılışta ve 15 dk işlemsizlikte) -->
+  <div id="personel-kilit" class="login hidden">
+    <div class="login-card personel-card">
+      <div class="brand-big">⚗️ Majistral Stok</div>
+      <p class="muted" id="pk-aciklama">Kim çalışıyor? İşlemler seçtiğiniz kişinin adıyla kaydedilir.</p>
+      <div id="pk-liste" class="pk-liste"></div>
+      <div id="pk-ekle" class="hidden">
+        <label>Personel adı<input class="in" id="pk-ad" placeholder="Örn. Veysel"></label>
+        <button class="btn primary block" id="pk-ekle-btn">Ekle ve devam et</button>
+      </div>
+      <button class="btn ghost sm block" id="pk-cikis">Eczane hesabından çıkış yap</button>
+    </div>
   </div>
 
   <div id="modal-root"></div>

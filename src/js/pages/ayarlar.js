@@ -18,11 +18,50 @@ Pages.ayarlar = {
         <button class="btn primary" id="a-kaydet">Kaydet</button>
       </div>
       <div class="card" style="max-width:640px">
-        <h3>Hesap</h3>
-        <p>Giriş yapan: <b>${esc(Store.user?.email || '')}</b></p>
-        <p class="hint">Yeni çalışan eklemek için: Supabase panelinde <b>Authentication → Users → Add user</b> ile e-posta ve şifre oluşturun
-          ("Auto Confirm User" işaretli olsun). Çalışan bu bilgilerle programa giriş yapabilir.</p>
+        <h3>Kullanıcılar / Personel</h3>
+        <div class="filters" style="margin-bottom:6px">
+          <label style="flex:1">Yeni personel adı<input class="in" id="a-pad" placeholder="Örn. Ayşe"></label>
+          <button class="btn primary" id="a-pekle">Ekle</button>
+        </div>
+        <div id="a-plist"></div>
+        <p class="hint" style="margin-top:10px">Program açılışta ve 15 dakika işlem yapılmadığında kimin çalıştığını sorar.
+          Faturalar, majistraller ve stok hareketleri seçilen kişinin adıyla kaydedilir. Silinen personelin geçmiş kayıtları korunur.</p>
+      </div>
+      <div class="card" style="max-width:640px">
+        <h3>Eczane hesabı</h3>
+        <p>Bu bilgisayar <b>${esc(Store.user?.email || '')}</b> hesabıyla bağlı.</p>
+        <p class="hint">Yeni bir bilgisayara kurulumda bu hesabın e-posta ve şifresiyle bir kez giriş yapılır. Sonra yalnızca personel seçilir.</p>
       </div>`;
+
+    const plistCiz = () => {
+      const list = Store.personeller;
+      $('#a-plist', el).innerHTML = list.length ? list.map(p => `
+        <div class="personel-satir"><span>${esc(p.ad)}${p.ad === Store.personel ? ' <span class="tag ok">şu an aktif</span>' : ''}</span>
+          <button class="btn sm danger" data-sil="${p.id}" ${list.length <= 1 ? 'disabled title="En az bir personel kalmalı"' : ''}>Sil</button></div>`).join('')
+        : '<p class="muted">Henüz personel yok.</p>';
+    };
+    const pyukle = async () => { await Personel.yukle(); plistCiz(); };
+    const pekle = async () => {
+      const ad = $('#a-pad', el).value.trim();
+      if (!ad) return toast('Personel adını yazın', 'err');
+      try { await API.personelEkle(ad); $('#a-pad', el).value = ''; toast(`${ad} eklendi`); await pyukle(); }
+      catch (err) { toast(err.message, 'err'); }
+    };
+    $('#a-pekle', el).onclick = pekle;
+    $('#a-pad', el).onkeydown = e => { if (e.key === 'Enter') pekle(); };
+    $('#a-plist', el).onclick = async e => {
+      const id = e.target.closest('[data-sil]')?.dataset.sil;
+      if (!id) return;
+      const p = Store.personeller.find(x => x.id === id);
+      if (!await confirmDialog(`<b>${esc(p.ad)}</b> personel listesinden silinsin mi? Geçmiş kayıtlardaki adı korunur.`, { okLabel: 'Sil', danger: true })) return;
+      try {
+        await API.personelSil(id);
+        toast('Personel silindi');
+        await pyukle();
+        if (p.ad === Store.personel) Personel.goster('Aktif personel silindi. Devam etmek için kim olduğunuzu seçin.');
+      } catch (err) { toast(err.message, 'err'); }
+    };
+    await pyukle();
 
     $('#a-kaydet', el).onclick = async e => {
       const kar = parseNum($('#a-kar', el).value);

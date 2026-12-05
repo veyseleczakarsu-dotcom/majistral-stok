@@ -36,6 +36,7 @@ const App = {
     };
 
     $$('.nav-btn').forEach(b => { b.onclick = () => this.go(b.dataset.page); });
+    Personel.baglan();
     $('#logout').onclick = async () => {
       if (this.guard && !(await this.guard())) return;
       this.guard = null;
@@ -50,6 +51,8 @@ const App = {
 
   showLogin() {
     $('#app-view').classList.add('hidden');
+    $('#personel-kilit').classList.add('hidden');
+    Store.personel = '';
     $('#login-view').classList.remove('hidden');
     $('#login-pass').value = '';
     const son = localStorage.getItem('son_eposta');
@@ -63,6 +66,8 @@ const App = {
     $('#app-view').classList.remove('hidden');
     try { Store.ayarlar = { ...Store.ayarlar, ...(await API.ayarlar()) }; } catch (e) { toast(e.message, 'err'); }
     Store.tedarikcileriYukle();
+    try { await Personel.yukle(); } catch (e) { toast(e.message, 'err'); }
+    Personel.goster();
     this.go('pano');
   },
 
@@ -102,6 +107,80 @@ const App = {
         <button class="btn" id="tekrar">Tekrar dene</button></div>`;
       $('#tekrar', el).onclick = () => this.go(page, params);
     }
+  }
+};
+
+/* Personel seçimi: bilgisayar eczane hesabıyla açık kalır, işlemi yapan kişi
+   açılışta ve 15 dakika işlem yapılmadığında yeniden seçilir (veresiye programındaki gibi). */
+const KILIT_SURESI_MS = 15 * 60 * 1000;
+
+const Personel = {
+  sonEtkinlik: Date.now(),
+
+  async yukle() {
+    Store.personeller = await API.personeller();
+    return Store.personeller;
+  },
+
+  goster(mesaj) {
+    Store.personel = '';
+    $('#aktif-personel').textContent = '';
+    $('#personel-kilit').classList.remove('hidden');
+    $('#pk-aciklama').textContent = mesaj || 'Kim çalışıyor? İşlemler seçtiğiniz kişinin adıyla kaydedilir.';
+    this.ciz();
+  },
+
+  ciz() {
+    const list = Store.personeller;
+    $('#pk-liste').innerHTML = list.map(p => `<button class="btn" data-ad="${esc(p.ad)}">${esc(p.ad)}</button>`).join('');
+    $('#pk-ekle').classList.toggle('hidden', list.length > 0);
+    if (!list.length) {
+      $('#pk-aciklama').textContent = 'Henüz personel tanımlı değil. İlk personeli ekleyin; diğerlerini sonra Ayarlar ekranından ekleyebilirsiniz.';
+      setTimeout(() => $('#pk-ad').focus(), 30);
+    }
+  },
+
+  sec(ad) {
+    Store.personel = ad;
+    $('#aktif-personel').textContent = ad;
+    $('#personel-kilit').classList.add('hidden');
+    this.sonEtkinlik = Date.now();
+  },
+
+  baglan() {
+    $('#pk-liste').onclick = e => {
+      const b = e.target.closest('[data-ad]');
+      if (b) this.sec(b.dataset.ad);
+    };
+    const ekle = async () => {
+      const ad = $('#pk-ad').value.trim();
+      if (!ad) return toast('Personel adını yazın', 'err');
+      try {
+        await API.personelEkle(ad);
+        await this.yukle();
+        $('#pk-ad').value = '';
+        this.sec(ad);
+        toast(`${ad} eklendi`);
+      } catch (e) { toast(e.message, 'err'); }
+    };
+    $('#pk-ekle-btn').onclick = ekle;
+    $('#pk-ad').onkeydown = e => { if (e.key === 'Enter') ekle(); };
+    $('#pk-cikis').onclick = async () => {
+      if (await confirmDialog('Bu bilgisayar eczane hesabından çıkacak; tekrar girmek için e-posta ve şifre gerekecek. Emin misiniz?', { okLabel: 'Çıkış yap', danger: true })) {
+        await sb.auth.signOut();
+      }
+    };
+    $('#personel-degistir').onclick = async () => {
+      try { await this.yukle(); } catch { /* listede eskisi kalır */ }
+      this.goster();
+    };
+
+    ['pointerdown', 'keydown'].forEach(t => window.addEventListener(t, () => { this.sonEtkinlik = Date.now(); }, { passive: true }));
+    setInterval(() => {
+      if (Store.personel && Date.now() - this.sonEtkinlik > KILIT_SURESI_MS) {
+        this.goster('15 dakika işlem yapılmadığı için ekran kilitlendi. Devam etmek için kim olduğunuzu seçin.');
+      }
+    }, 30 * 1000);
   }
 };
 
