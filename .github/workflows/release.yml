@@ -1,10 +1,12 @@
 name: Windows kurulum dosyasi
 
-# "v1.0.1" gibi bir etiket gönderildiğinde Windows .exe kurulum dosyasını
-# üretir ve GitHub Releases'e yükler. Kurulu programlar buradan güncellenir.
+# package.json'daki "version" değiştiğinde (main dalına gönderilince)
+# Windows .exe kurulum dosyasını üretir ve GitHub Releases'e v<sürüm> olarak yükler.
+# Kurulu programlar güncellemeyi buradan alır.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['package.json']
   workflow_dispatch:
 
 permissions:

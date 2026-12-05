@@ -44,7 +44,7 @@ npm run dist
 ### 5) Otomatik güncelleme
 Kod GitHub'da: https://github.com/veyseleczakarsu-dotcom/majistral-stok
 1. Kurulum dosyasını **Releases** sayfasından indirip kurun (`Majistral Stok Setup x.x.x.exe`).
-2. Yeni sürüm için `package.json` içindeki `version` artırılır ve `v1.0.1` gibi bir etiket gönderilir.
+2. Yeni sürüm için `package.json` içindeki `version` artırılıp main dalına gönderilir.
    GitHub, Windows kurulum dosyasını kendisi üretip Releases'e koyar.
 3. Kurulu programlar açılışta yeni sürümü indirir ve yeniden başlatmayı sorar.
 
