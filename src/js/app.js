@@ -8,7 +8,7 @@ const App = {
   _token: 0,
 
   async init() {
-    window.appInfo?.version().then(v => { $('#version').textContent = 'Sürüm ' + v; }).catch(() => {});
+    window.appInfo?.version().then(v => { Guncelleme.surum = v; $('#version').textContent = 'Sürüm ' + v; }).catch(() => {});
     Guncelleme.baslat();
 
     if (!CONFIG_OK) {
@@ -69,8 +69,15 @@ const App = {
     try { Store.ayarlar = { ...Store.ayarlar, ...(await API.ayarlar()) }; } catch (e) { toast(e.message, 'err'); }
     Store.tedarikcileriYukle();
     try { await Personel.yukle(); } catch (e) { toast(e.message, 'err'); }
-    Personel.goster();
-    this.go('pano');
+    const devam = Guncelleme.devamBilgisi();
+    if (devam && Store.personeller.some(p => p.ad === devam.personel)) {
+      Personel.sec(devam.personel);
+      this.go(Pages[devam.sayfa] ? devam.sayfa : 'pano');
+      toast(`Program güncellendi (sürüm ${Guncelleme.surum || ''})`);
+    } else {
+      Personel.goster();
+      this.go('pano');
+    }
   },
 
   setActions(list) {
@@ -104,6 +111,7 @@ const App = {
 
     try {
       await p.render(el, params);
+      Guncelleme.bostaYukle();
     } catch (e) {
       if (token !== this._token) return;
       el.innerHTML = `<div class="empty"><p class="txt-err">${esc(e.message)}</p>
@@ -192,31 +200,73 @@ const Personel = {
 const Guncelleme = {
   hazir: null,
 
+  surum: null,       // çalışan sürüm
+  istenen: null,     // indirilmesi istenen sürüm
+
   baslat() {
     if (!window.appInfo?.onUpdateReady) return;
     window.appInfo.onUpdateReady(v => this.hazirOldu(v));
     window.appInfo.updateStatus().then(v => { if (v) this.hazirOldu(v); }).catch(() => {});
+    setInterval(() => this.kontrol(), 5000);
+  },
+
+  // Supabase'teki yayın sürümünü 5 sn'de bir oku; yeniyse indirmeyi başlat
+  async kontrol() {
+    if (!Store.user || !this.surum) return;
+    if (this.hazir) return this.bostaYukle();
+    try {
+      const yayin = await API.yayindakiSurum();
+      if (yayin && this.yeniMi(yayin, this.surum) && this.istenen !== yayin) {
+        this.istenen = yayin;
+        window.appInfo.checkUpdate();
+      }
+    } catch { /* ağ yoksa sonra tekrar */ }
+  },
+
+  yeniMi(a, b) {
+    const x = a.split('.').map(Number), y = b.split('.').map(Number);
+    for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); }
+    return false;
+  },
+
+  // Güncelleme sonrası kaldığı yerden devam (personel ve sayfa)
+  devamBilgisi() {
+    try {
+      const d = JSON.parse(localStorage.getItem('guncelleme_devam') || 'null');
+      localStorage.removeItem('guncelleme_devam');
+      return d && Date.now() - d.t < 5 * 60 * 1000 ? d : null;
+    } catch { return null; }
+  },
+
+  yukle() {
+    try {
+      localStorage.setItem('guncelleme_devam', JSON.stringify({ personel: Store.personel, sayfa: App.current, t: Date.now() }));
+    } catch { /* önemli değil */ }
+    window.appInfo.installUpdate();
   },
 
   hazirOldu(v) {
     this.hazir = v;
     const box = $('#guncelleme');
     box.classList.remove('hidden');
-    box.innerHTML = `🔄 Yeni sürüm (${esc(v)}) indirildi. Program kapanınca ya da boşta kalınca kendiliğinden yüklenecek.
+    box.innerHTML = `🔄 Yeni sürüm (${esc(v)}) indirildi. Yarım kalan işiniz kaydedilince kendiliğinden yüklenecek.
       <button class="btn sm" id="guncelle-simdi">Şimdi yükle</button>`;
     $('#guncelle-simdi').onclick = async () => {
       if (App.guard && !(await App.guard())) return;
-      window.appInfo.installUpdate();
+      this.yukle();
     };
     this.bostaYukle();
   },
 
-  // Personel seçim ekranı açıksa ve kaydedilmemiş iş yoksa hemen yükle
+  // Kaydedilmemiş form ya da açık pencere yoksa hemen yükle (birkaç saniyede yeniden açılır,
+  // personel ve sayfa korunur). Yarım iş varsa, iş bitince yüklenir.
   bostaYukle() {
-    if (!this.hazir) return;
-    const kilitAcik = !$('#personel-kilit').classList.contains('hidden');
+    if (!this.hazir || this.yukleniyor) return;
     const kirli = App.isDirty ? App.isDirty() : false;
-    if ((kilitAcik || !Store.personel) && !kirli) window.appInfo.installUpdate();
+    const pencereAcik = $('#modal-root').children.length > 0;
+    if (kirli || pencereAcik) return;
+    this.yukleniyor = true;
+    this.yukle();
   }
 };
 

@@ -24,3 +24,20 @@ jobs:
       - run: npx electron-builder --win --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Yayın biter bitmez Supabase'e haber ver: kurulu programlar 5 sn içinde güncellemeye başlar.
+      # (Anahtar, programın içindeki herkese açık "publishable" anahtardır; surum_bildir yalnızca
+      #  GitHub'da gerçekten yayınlanmış yeni bir sürümü kabul eder.)
+      - name: Supabase'e yeni surumu bildir
+        shell: bash
+        run: |
+          SURUM=$(node -p "require('./package.json').version")
+          for i in 1 2 3 4 5; do
+            CEVAP=$(curl -s -w ' %{http_code}' -X POST "https://cbnnmkvlmmhxczxlehmo.supabase.co/rest/v1/rpc/surum_bildir" \
+              -H "apikey: sb_publishable_SSbrRcWesFcRWal92vdcDQ_SiYkJtiU" \
+              -H "Content-Type: application/json" \
+              -d "{\"p_surum\":\"$SURUM\"}")
+            echo "$CEVAP"
+            case "$CEVAP" in *" 200") exit 0;; esac
+            sleep 10
+          done
+          exit 1

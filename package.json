@@ -1,7 +1,7 @@
 {
   "name": "majistral-stok",
   "productName": "Majistral Stok",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Eczane majistral hammadde stok ve maliyet programı",
   "main": "main.js",
   "author": "Veysel",

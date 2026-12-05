@@ -42,6 +42,8 @@ function createWindow() {
 
 /*
  * Arka planda güncelleme:
+ * - Yeni sürüm yayınlanınca Supabase'teki uygulama_surum tablosu güncellenir; arayüz bunu
+ *   5 saniyede bir okur ve check-update ile indirmeyi hemen başlatır.
  * - Yeni sürüm sessizce indirilir, kimseye soru sorulmaz.
  * - Program kapatılınca kendiliğinden yüklenir.
  * - Program gün boyu açık kalıyorsa: ekran boşta iken (personel seçim ekranında,
@@ -60,11 +62,19 @@ function setupUpdater() {
   autoUpdater.on('error', (err) => console.error('Güncelleme hatası:', err?.message || err));
   const kontrol = () => autoUpdater.checkForUpdates().catch(() => {});
   kontrol();
-  setInterval(kontrol, 60 * 60 * 1000);   // saatte bir kontrol
+  setInterval(kontrol, 60 * 60 * 1000);   // yedek: saatte bir (asıl tetik Supabase'ten 5 sn'de bir)
 }
 
 ipcMain.handle('app-version', () => app.getVersion());
 ipcMain.handle('update-status', () => indirilenSurum);
+let kontrolSuruyor = false;
+ipcMain.handle('check-update', async () => {
+  if (!app.isPackaged || !autoUpdater || kontrolSuruyor || indirilenSurum) return false;
+  kontrolSuruyor = true;
+  try { await autoUpdater.checkForUpdates(); } catch { /* sonraki denemede */ }
+  finally { kontrolSuruyor = false; }
+  return true;
+});
 ipcMain.handle('install-update', () => {
   if (indirilenSurum && autoUpdater) setImmediate(() => autoUpdater.quitAndInstall(true, true));
   return !!indirilenSurum;

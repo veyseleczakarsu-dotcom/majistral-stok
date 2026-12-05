@@ -76,6 +76,9 @@ const API = {
   personelEkle: ad => q(sb.from('personel').insert({ ad }).select().single()),
   personelSil: id => q(sb.from('personel').update({ aktif: false }).eq('id', id)),
 
+  // --- Sürüm ---
+  yayindakiSurum: async () => (await q(sb.from('uygulama_surum').select('surum').eq('id', 1).maybeSingle()))?.surum || null,
+
   // --- Ayarlar ---
   async ayarlar() {
     const d = await q(sb.from('ayarlar').select('*'));
