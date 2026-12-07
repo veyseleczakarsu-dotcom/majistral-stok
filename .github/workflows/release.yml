@@ -1,8 +1,10 @@
 name: Windows kurulum dosyasi
 
-# package.json'daki "version" değiştiğinde (main dalına gönderilince)
-# Windows .exe kurulum dosyasını üretir ve GitHub Releases'e v<sürüm> olarak yükler.
-# Kurulu programlar güncellemeyi buradan alır.
+# package.json'daki "version" değiştiğinde (main dalına gönderilince):
+#  1) "derle" işi, yazma yetkisi OLMADAN, kilitli paket listesiyle (npm ci) kurulum dosyasını üretir.
+#  2) "yayinla" işi yalnızca üretilen dosyaları GitHub Releases'e v<sürüm> olarak yükler.
+#  3) Supabase'e haber verilir; kurulu programlar 5 sn içinde güncellemeye başlar.
+# Kullanılan Action'lar tam commit SHA'sına sabitlenmiştir (etiket kaydırılarak değiştirilemez).
 on:
   push:
     branches: [main]
@@ -10,34 +12,68 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
+  derle:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4.4.0
         with:
           node-version: 20
-      - run: npm install
-      - run: npx electron-builder --win --publish always
+      - run: npm ci
+      - run: npx electron-builder --win --publish never
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: kurulum
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
+          if-no-files-found: error
+          retention-days: 7
+
+  yayinla:
+    needs: derle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: kurulum
+          path: dist
+      - name: GitHub Releases'e yukle
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SURUM=$(node -p "require('./package.json').version")
+          ls -la dist
+          grep -q "version: $SURUM" dist/latest.yml || { echo "latest.yml surumu uyusmuyor"; exit 1; }
+          gh release create "v$SURUM" dist/*.exe dist/*.blockmap dist/latest.yml \
+            --repo "$GITHUB_REPOSITORY" --title "$SURUM" --notes "Majistral Stok $SURUM" --target "$GITHUB_SHA"
+
       # Yayın biter bitmez Supabase'e haber ver: kurulu programlar 5 sn içinde güncellemeye başlar.
       # (Anahtar, programın içindeki herkese açık "publishable" anahtardır; surum_bildir yalnızca
       #  GitHub'da gerçekten yayınlanmış yeni bir sürümü kabul eder.)
       - name: Supabase'e yeni surumu bildir
-        shell: bash
         run: |
           SURUM=$(node -p "require('./package.json').version")
-          for i in 1 2 3 4 5; do
+          for i in 1 2 3 4 5 6; do
             CEVAP=$(curl -s -w ' %{http_code}' -X POST "https://cbnnmkvlmmhxczxlehmo.supabase.co/rest/v1/rpc/surum_bildir" \
               -H "apikey: sb_publishable_SSbrRcWesFcRWal92vdcDQ_SiYkJtiU" \
               -H "Content-Type: application/json" \
               -d "{\"p_surum\":\"$SURUM\"}")
             echo "$CEVAP"
             case "$CEVAP" in *guncellendi*|*"degisiklik yok"*) exit 0;; esac
-            sleep 10
+            sleep 12
           done
           exit 1

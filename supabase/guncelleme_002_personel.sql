@@ -1,3 +1,10 @@
+-- ESKİ GÜNCELLEME: güncelleme 005 uygulanmış bir veritabanında çalışmaz (sıkılaştırmayı geri almasın diye).
+do $$ begin
+  if to_regclass('public.sema_surumu') is not null then
+    raise exception 'Bu veritabanında daha yeni güncellemeler uygulanmış. Bu eski güncelleme dosyasını tekrar çalıştırmayın.';
+  end if;
+end $$;
+
 -- =====================================================================
 --  Personel sistemi (veresiye programındaki gibi)
 --  Bilgisayar eczane hesabıyla giriş yapar; personel isimleri programdan

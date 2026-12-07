@@ -9,6 +9,10 @@ Eczane için majistral hammadde stok ve maliyet programı (Electron + Supabase).
 - **Stok:** Elinizde ne kadar olduğu, son alış fiyatı, stok değeri, en yakın SKT, kritik seviye uyarısı. Madde detayında partiler ve tüm hareketler (kim, ne zaman) görünür.
 - **Stok düzeltme:** Fire, imha, kırılma, sayım eksiği veya sayım fazlası.
 - **İptal:** Yanlış girilen majistral iptal edilirse düşülen miktarlar aynı partilere geri eklenir.
+- **Sunucu tarafı yetki (1.1.0):** Personel PIN ile seçilince sunucu bir oturum anahtarı verir; tüm kayıtlar bu anahtarla yapılır. İşlemi yapan kişi ve yönetici yetkisi sunucuda doğrulanır, tablolara doğrudan yazma kapalıdır.
+- **Fatura iptali:** Faturalar silinmez; kullanılmamışsa yönetici iptal eder, stok ters hareketle geri alınır, geçmiş kalır.
+- **Majistral iptali:** "Kayıt hatası" (malzeme stoğa döner) ya da "Hazırlandı ama verilmedi" (dönmez) seçilir.
+- **Stok işlemleri:** Fire, imha, tedarikçiye iade ve sayım (sayılan miktar girilir, fark otomatik işlenir) ayrı kaydedilir. Faturada mal fazlası (MF) alanı vardır.
 - **Yetki ve PIN:** İlk eklenen personel yöneticidir. Fatura silme, majistral iptali, stok düzeltme, madde silme/pasife alma, ayarlar ve personel yönetimi yalnızca yöneticiye açıktır. Her personel isteğe bağlı 4-6 haneli PIN belirleyebilir (şifreli saklanır, 5 hatalı denemede 5 dk kilit).
 - **Yedek ve Excel:** Ayarlar → Yedek al ile tüm veriler tek dosyaya kaydedilir; Stok ekranındaki "Excel'e aktar" listeyi CSV olarak verir.
 - **Personel:** Bilgisayar eczane hesabıyla bir kez giriş yapar. Personel isimleri programın Ayarlar ekranından eklenir; program açılışta ve 15 dakika işlem yapılmadığında kimin çalıştığını sorar. Her kayıt seçilen kişinin adıyla tutulur.
@@ -19,7 +23,7 @@ Eczane için majistral hammadde stok ve maliyet programı (Electron + Supabase).
 
 ### 1) Supabase projesi
 1. https://supabase.com → **New project** (veresiye programından ayrı, yeni bir proje önerilir).
-2. Sol menü **SQL Editor → New query** → `supabase/schema.sql` dosyasının tamamını yapıştırın → **Run**. (Daha önce kurulmuş bir veritabanında `guncelleme_*.sql` dosyalarını sırayla çalıştırın.)
+2. Sol menü **SQL Editor → New query** → `supabase/schema.sql` dosyasının tamamını yapıştırın → **Run** (yalnızca boş projede). Kurulu bir veritabanında yalnızca henüz uygulanmamış en yeni `guncelleme_*.sql` dosyasını çalıştırın; eski güncellemeler tekrar çalıştırılırsa kendini durdurur.
 3. **Authentication → Sign In / Providers**: Email açık kalsın, **"Allow new users to sign up" kapatın.** Böylece yalnızca sizin eklediğiniz kişiler girebilir.
 4. **Authentication → Users → Add user → Create new user**: eczane için tek bir hesap oluşturun (**Auto Confirm User** işaretli olsun). Çalışanlar ayrı hesap açmaz; programın Ayarlar ekranından personel olarak eklenir.
 

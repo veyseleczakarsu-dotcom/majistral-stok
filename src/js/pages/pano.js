@@ -31,10 +31,11 @@ Pages.pano = {
       <div class="grid-2">
         <div class="card">
           <h3>Kritik stok</h3>
-          <table class="tbl"><thead><tr><th>Madde</th><th class="num">Stok</th><th class="num">Kritik seviye</th></tr></thead>
+          <table class="tbl"><thead><tr><th>Madde</th><th class="num">Kullanılabilir</th><th class="num">Kritik seviye</th></tr></thead>
           <tbody>${kritik.length ? kritik.map(m => `
             <tr class="click" data-madde="${m.id}"><td>${esc(m.ad)}</td>
-              <td class="num txt-err">${fmtNum(m.stok)} ${esc(m.birim)}</td>
+              <td class="num"><span class="txt-err">${fmtNum(m.gecerli_stok)} ${esc(m.birim)}</span>
+                ${Number(m.skt_gecmis_stok) > 0 ? `<div class="small muted">+${fmtNum(m.skt_gecmis_stok)} SKT geçmiş</div>` : ''}</td>
               <td class="num">${fmtNum(m.kritik_stok)} ${esc(m.birim)}</td></tr>`).join('') : emptyRow(3, 'Kritik seviyede madde yok')}
           </tbody></table>
         </div>

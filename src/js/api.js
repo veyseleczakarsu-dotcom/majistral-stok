@@ -1,14 +1,19 @@
 'use strict';
-/* Supabase bağlantısı ve tüm veri işlemleri */
+/* Supabase bağlantısı ve tüm veri işlemleri.
+   Tüm yazma işlemleri sunucu fonksiyonlarıyla (RPC) yapılır ve personel oturum
+   anahtarını (Store.oturum) taşır; yetki ve "işlemi kim yaptı" sunucuda belirlenir. */
 
 const CFG = window.APP_CONFIG || {};
 const CONFIG_OK = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && !CFG.SUPABASE_URL.includes('XXXX') && window.supabase);
 
 const PERSONEL_ALANLARI = 'id, ad, aktif, yonetici, pin_var, olusturma';
+const SAYFA = 1000;   // Supabase tek seferde en fazla bu kadar satır döndürür
 
 const sb = CONFIG_OK
   ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } })
   : null;
+
+const OTURUM_BITTI = /Personel oturumu sona erdi/i;
 
 function hataMesaji(error) {
   const m = error?.message || String(error);
@@ -22,14 +27,37 @@ function hataMesaji(error) {
   if (/duplicate key/i.test(m) && /personel/i.test(m)) return 'Bu isimde bir personel zaten var.';
   if (/duplicate key/i.test(m)) return 'Bu kayıt zaten var.';
   if (/foreign key/i.test(m)) return 'Bu kayıt başka kayıtlarda kullanıldığı için silinemez. Bunun yerine pasife alabilirsiniz.';
-  return m;
+  if (/invalid input syntax for type numeric/i.test(m)) return 'Sayı alanlarından biri geçersiz.';
+  return m.replace(/^MALIYET_DEGISTI:\s*/, '');
 }
 
 async function q(promise) {
   const { data, error } = await promise;
-  if (error) throw new Error(hataMesaji(error));
+  if (error) {
+    const e = new Error(hataMesaji(error));
+    if (/MALIYET_DEGISTI/.test(error.message || '')) e.kod = 'MALIYET';
+    if (OTURUM_BITTI.test(error.message || '')) {
+      e.kod = 'OTURUM';
+      setTimeout(() => Personel.goster('Personel oturumunuzun süresi doldu. Devam etmek için yeniden seçin.'), 0);
+    }
+    throw e;
+  }
   return data;
 }
+
+// Sabit sıralamayla tüm sayfaları oku (liste ve toplamlar eksik kalmasın)
+async function hepsi(sorgu) {
+  const sonuc = [];
+  for (let i = 0; ; i += SAYFA) {
+    const d = await q(sorgu().range(i, i + SAYFA - 1));
+    sonuc.push(...d);
+    if (d.length < SAYFA) return sonuc;
+  }
+}
+
+// RPC çağrısı (oturum anahtarı eklenir)
+const rpc = (ad, args) => q(sb.rpc(ad, args));
+const ot = () => Store.oturum;
 
 // Yerel tarih (YYYY-MM-DD) → o günün başlangıcı (ISO, UTC)
 const gunBasi = s => parseDate(s).toISOString();
@@ -37,65 +65,57 @@ const ertesiGun = s => { const d = parseDate(s); d.setDate(d.getDate() + 1); ret
 
 const API = {
   // --- Maddeler / stok ---
-  maddeler: () => q(sb.from('v_stok').select('*').order('ad')),
-  maddeEkle: m => q(sb.from('maddeler').insert(m).select().single()),
-  maddeGuncelle: (id, m) => q(sb.from('maddeler').update(m).eq('id', id).select().single()),
-  maddeSil: id => q(sb.from('maddeler').delete().eq('id', id)),
-  partiler: id => q(sb.from('partiler').select('*, faturalar!partiler_fatura_id_fkey(fatura_no, tedarikci, tarih)')
-    .eq('madde_id', id).order('giris_tarihi', { ascending: false }).order('olusturma', { ascending: false })),
+  maddeler: () => hepsi(() => sb.from('v_stok').select('*').order('ad').order('id')),
+  maddeKaydet: m => rpc('madde_kaydet', { p: { ...m, oturum: ot() } }),
+  maddeDurum: (id, aktif) => rpc('madde_durum', { p_id: id, p_aktif: aktif, p_oturum: ot() }),
+  maddeSil: id => rpc('madde_sil', { p_id: id, p_oturum: ot() }),
+  partiler: id => hepsi(() => sb.from('partiler').select('*, faturalar!partiler_fatura_id_fkey(fatura_no, tedarikci, tarih, durum)')
+    .eq('madde_id', id).order('giris_tarihi', { ascending: false }).order('olusturma', { ascending: false }).order('id')),
   hareketler: (id, limit = 200) => q(sb.from('stok_hareketleri')
     .select('*, majistraller!stok_hareketleri_majistral_id_fkey(no, ad), faturalar!stok_hareketleri_fatura_id_fkey(fatura_no, tedarikci), partiler!stok_hareketleri_parti_id_fkey(parti_no)')
     .eq('madde_id', id).order('tarih', { ascending: false }).order('id', { ascending: false }).limit(limit)),
-  stokDuzelt: p => q(sb.rpc('stok_duzelt', { ...p, p_personel: Store.personel })),
+  stokIslem: p => rpc('stok_islem', { p: { ...p, oturum: ot() } }),
 
   // --- Faturalar ---
-  faturalar: () => q(sb.from('faturalar').select('*, partiler!partiler_fatura_id_fkey(count)')
-    .order('tarih', { ascending: false }).order('olusturma', { ascending: false }).limit(1000)),
+  faturalar: () => hepsi(() => sb.from('faturalar').select('*, partiler!partiler_fatura_id_fkey(count)')
+    .order('tarih', { ascending: false }).order('olusturma', { ascending: false }).order('id')),
   fatura: id => q(sb.from('faturalar').select('*, partiler!partiler_fatura_id_fkey(*, maddeler!partiler_madde_id_fkey(ad, birim))').eq('id', id).single()),
-  faturaKaydet: p => q(sb.rpc('fatura_kaydet', { p: { ...p, personel: Store.personel } })),
-  faturaSil: id => q(sb.rpc('fatura_sil', { p_id: id })),
+  faturaKaydet: p => rpc('fatura_kaydet', { p: { ...p, oturum: ot() } }),
+  faturaIptal: (id, neden) => rpc('fatura_iptal', { p_id: id, p_neden: neden, p_oturum: ot() }),
   async tedarikciler() {
-    const d = await q(sb.from('faturalar').select('tedarikci').order('tedarikci').limit(2000));
+    const d = await hepsi(() => sb.from('faturalar').select('tedarikci').order('tedarikci').order('id'));
     return [...new Set(d.map(x => x.tedarikci))];
   },
 
   // --- Majistral ---
-  majistralKaydet: p => q(sb.rpc('majistral_kaydet', { p: { ...p, personel: Store.personel } })),
+  majistralKaydet: p => rpc('majistral_kaydet', { p: { ...p, oturum: ot() } }),
   majistraller({ bas, bit } = {}) {
-    let r = sb.from('majistraller').select('*').order('tarih', { ascending: false }).limit(2000);
-    if (bas) r = r.gte('tarih', gunBasi(bas));
-    if (bit) r = r.lt('tarih', ertesiGun(bit));
-    return q(r);
+    return hepsi(() => {
+      let r = sb.from('majistraller').select('*').order('tarih', { ascending: false }).order('id');
+      if (bas) r = r.gte('tarih', gunBasi(bas));
+      if (bit) r = r.lt('tarih', ertesiGun(bit));
+      return r;
+    });
   },
   majistral: id => q(sb.from('majistraller').select('*, majistral_kalemleri!majistral_kalemleri_majistral_id_fkey(*, maddeler!majistral_kalemleri_madde_id_fkey(ad, birim))').eq('id', id).single()),
-  majistralIptal: id => q(sb.rpc('majistral_iptal', { p_id: id, p_personel: Store.personel })),
+  majistralIptal: (id, iade, neden) => rpc('majistral_iptal', { p_id: id, p_iade: iade, p_neden: neden, p_oturum: ot() }),
 
   // --- Şablonlar ---
-  sablonlar: () => q(sb.from('sablonlar').select('*, sablon_kalemleri!sablon_kalemleri_sablon_id_fkey(*, maddeler!sablon_kalemleri_madde_id_fkey(ad, birim))').order('ad')),
-  sablonKaydet: p => q(sb.rpc('sablon_kaydet', { p })),
-  sablonSil: id => q(sb.from('sablonlar').delete().eq('id', id)),
+  sablonlar: () => hepsi(() => sb.from('sablonlar').select('*, sablon_kalemleri!sablon_kalemleri_sablon_id_fkey(*, maddeler!sablon_kalemleri_madde_id_fkey(ad, birim))').order('ad').order('id')),
+  sablonKaydet: p => rpc('sablon_kaydet', { p: { ...p, oturum: ot() } }),
+  sablonSil: id => rpc('sablon_sil', { p_id: id, p_oturum: ot() }),
 
   // --- Personel ---
-  personeller: () => q(sb.from('personel').select(PERSONEL_ALANLARI).eq('aktif', true).order('olusturma')),
-  personelEkle: ad => q(sb.from('personel').insert({ ad }).select(PERSONEL_ALANLARI).single()),
-  personelSil: id => q(sb.from('personel').update({ aktif: false }).eq('id', id)),
-  personelYonetici: (id, yonetici) => q(sb.from('personel').update({ yonetici }).eq('id', id)),
-  pinDogrula: (id, pin) => q(sb.rpc('personel_pin_dogrula', { p_id: id, p_pin: pin })),
-  async pinAyarla(hedef, yeni) {
-    const r = await q(sb.rpc('personel_pin_ayarla', { p_hedef: hedef, p_yeni: yeni || '', p_yetkili: Store.personelId, p_yetkili_pin: Store.pin }));
-    if (r === 'pin hatali') throw new Error('Yetkili PIN doğrulanamadı. Personeli değiştirip PIN\'inizle yeniden giriş yapın.');
-    return r;
-  },
+  personeller: () => q(sb.from('personel').select(PERSONEL_ALANLARI).eq('aktif', true).order('olusturma').order('id')),
+  personelGiris: (id, pin) => rpc('personel_giris', { p_id: id, p_pin: pin || '' }),
+  personelCikis: token => rpc('personel_cikis', { p_token: token }),
+  personelIlkEkle: ad => rpc('personel_ilk_ekle', { p_ad: ad }),
+  personelEkle: ad => rpc('personel_ekle', { p_ad: ad, p_oturum: ot() }),
+  personelGuncelle: (id, { aktif = null, yonetici = null }) => rpc('personel_guncelle', { p_id: id, p_aktif: aktif, p_yonetici: yonetici, p_oturum: ot() }),
+  pinBelirle: (hedef, yeni) => rpc('personel_pin_belirle', { p_hedef: hedef, p_yeni: yeni || '', p_oturum: ot() }),
 
-  // --- Yedek: tüm tabloları sayfa sayfa indirir ---
-  async tumunuOku(tablo, alanlar = '*') {
-    const sonuc = [];
-    for (let i = 0; ; i += 1000) {
-      const d = await q(sb.from(tablo).select(alanlar).range(i, i + 999));
-      sonuc.push(...d);
-      if (d.length < 1000) return sonuc;
-    }
-  },
+  // --- Yedek: sunucuda tek anda alınan tutarlı görüntü ---
+  yedekAl: () => rpc('yedek_al', { p_oturum: ot() }),
 
   // --- Sürüm ---
   yayindakiSurum: async () => (await q(sb.from('uygulama_surum').select('surum').eq('id', 1).maybeSingle()))?.surum || null,
@@ -107,21 +127,24 @@ const API = {
     d.forEach(r => { o[r.anahtar] = r.deger; });
     return o;
   },
-  ayarKaydet: (anahtar, deger) => q(sb.from('ayarlar').upsert({ anahtar, deger: String(deger) }))
+  ayarKaydet: degerler => rpc('ayar_kaydet', { p: degerler, p_oturum: ot() })
 };
 
 /* Uygulama genelinde paylaşılan önbellek */
 const Store = {
   user: null,
-  personel: '',        // ekranda seçili çalışan
+  personel: '',        // ekranda seçili çalışan (yalnızca gösterim; sunucu oturumdan bilir)
   personelId: null,
   yonetici: false,
-  pin: null,           // seçilen kişinin doğrulanmış PIN'i (yalnızca bellekte)
+  oturum: null,        // sunucunun verdiği personel oturum anahtarı (yalnızca bellekte)
   personeller: [],
   maddeler: [],
   ayarlar: { kar_orani: '50', kdv_orani: '20', skt_uyari_gun: '90' },
 
-  get sktUyariGun() { return Number(this.ayarlar.skt_uyari_gun) || 90; },
+  get sktUyariGun() {
+    const g = parseNum(this.ayarlar.skt_uyari_gun);
+    return Number.isFinite(g) && g >= 0 ? g : 90;
+  },
 
   async maddeleriYukle() {
     this.maddeler = await API.maddeler();

@@ -48,8 +48,8 @@ Pages.ayarlar = {
 
       <div class="card" style="max-width:640px">
         <h3>Yedek</h3>
-        <p class="hint">Tüm verileri (maddeler, faturalar, partiler, majistraller, şablonlar, hareketler) tek bir dosya olarak bilgisayara kaydeder.
-          Ayda bir yedek alıp güvenli bir yerde saklamanız önerilir.</p>
+        <p class="hint">Tüm verileri (maddeler, faturalar, partiler, majistraller, şablonlar, hareketler) sunucuda tek anda alınmış tutarlı bir dosya olarak kaydeder.
+          Dosyada hasta adları da bulunur: herkesin erişebildiği klasörlere koymayın, tercihen şifreli bir USB'de ya da bulut klasöründe saklayın. Ayda bir yedek önerilir.</p>
         <button class="btn" id="a-yedek" ${Yetki.attr()}>Yedek al</button>
       </div>
 
@@ -67,8 +67,7 @@ Pages.ayarlar = {
       if (tekrar === null) return;
       if (yeni !== tekrar) return toast('PIN\'ler aynı değil', 'err');
       try {
-        await API.pinAyarla(Store.personelId, yeni);
-        Store.pin = yeni;
+        await API.pinBelirle(Store.personelId, yeni);
         toast('PIN kaydedildi');
         App.go('ayarlar');
       } catch (e) { toast(e.message, 'err'); }
@@ -76,23 +75,23 @@ Pages.ayarlar = {
     const kaldir = $('#a-pinim-kaldir', el);
     if (kaldir) kaldir.onclick = async () => {
       if (!await confirmDialog('PIN\'iniz kaldırılsın mı? Adınıza herkes giriş yapabilir.', { okLabel: 'Kaldır', danger: true })) return;
-      try { await API.pinAyarla(Store.personelId, ''); Store.pin = null; toast('PIN kaldırıldı'); App.go('ayarlar'); }
+      try { await API.pinBelirle(Store.personelId, ''); toast('PIN kaldırıldı'); App.go('ayarlar'); }
       catch (e) { toast(e.message, 'err'); }
     };
 
     // --- Varsayılanlar ---
     const kaydet = $('#a-kaydet', el);
     if (kaydet) kaydet.onclick = async e => {
-      const kar = parseNum($('#a-kar', el).value);
-      const kdv = parseNum($('#a-kdv', el).value);
-      const skt = parseNum($('#a-skt', el).value);
-      if (isNaN(kar) || kar < 0) return toast('Geçerli bir kâr oranı girin', 'err');
-      if (isNaN(kdv) || kdv < 0) return toast('Geçerli bir KDV oranı girin', 'err');
-      if (!(skt >= 0)) return toast('Geçerli bir gün sayısı girin', 'err');
+      let kar, kdv, skt;
+      try {
+        kar = sayiAlan($('#a-kar', el).value, 'Kâr oranı', { min: 0, max: 100000, ondalik: 2 });
+        kdv = sayiAlan($('#a-kdv', el).value, 'KDV', { min: 0, max: 100, ondalik: 2 });
+        skt = sayiAlan($('#a-skt', el).value, 'SKT uyarı günü', { min: 0, max: 3650, ondalik: 0 });
+      } catch (err) { return toast(err.message, 'err'); }
       e.currentTarget.disabled = true;
       try {
-        await Promise.all([API.ayarKaydet('kar_orani', kar), API.ayarKaydet('kdv_orani', kdv), API.ayarKaydet('skt_uyari_gun', Math.round(skt))]);
-        Store.ayarlar = { ...Store.ayarlar, kar_orani: String(kar), kdv_orani: String(kdv), skt_uyari_gun: String(Math.round(skt)) };
+        await API.ayarKaydet({ kar_orani: kar, kdv_orani: kdv, skt_uyari_gun: skt });
+        Store.ayarlar = { ...Store.ayarlar, kar_orani: String(kar), kdv_orani: String(kdv), skt_uyari_gun: String(skt) };
         toast('Ayarlar kaydedildi');
       } catch (err) { toast(err.message, 'err'); } finally { kaydet.disabled = false; }
     };
@@ -135,31 +134,29 @@ Pages.ayarlar = {
       const p = Store.personeller.find(x => x.id === id);
       try {
         if (islem === 'yonetici') {
-          await API.personelYonetici(id, !p.yonetici);
+          await API.personelGuncelle(id, { yonetici: !p.yonetici });
           toast(p.yonetici ? `${p.ad} artık yönetici değil` : `${p.ad} yönetici yapıldı`);
         }
         if (islem === 'pin') {
           const yeni = await pinSor({ title: `${p.ad} için PIN`, mesaj: '4-6 haneli yeni PIN girin' });
           if (yeni === null) return;
-          await API.pinAyarla(id, yeni);
-          if (id === Store.personelId) Store.pin = yeni;
+          await API.pinBelirle(id, yeni);
           toast(`${p.ad} için PIN kaydedildi`);
         }
         if (islem === 'pinkaldir') {
           if (!await confirmDialog(`<b>${esc(p.ad)}</b> için PIN kaldırılsın mı?`, { okLabel: 'Kaldır', danger: true })) return;
-          await API.pinAyarla(id, '');
-          if (id === Store.personelId) Store.pin = null;
+          await API.pinBelirle(id, '');
           toast('PIN kaldırıldı');
         }
         if (islem === 'sil') {
           if (!await confirmDialog(`<b>${esc(p.ad)}</b> personel listesinden silinsin mi? Geçmiş kayıtlardaki adı korunur.`, { okLabel: 'Sil', danger: true })) return;
-          await API.personelSil(id);
+          await API.personelGuncelle(id, { aktif: false });
           toast('Personel silindi');
         }
         if (id === Store.personelId && islem === 'yonetici') {
           // Kendi yöneticiliğini kaldırdıysa yetkiler hemen düşsün
           await Personel.yukle();
-          Personel.sec(Store.personeller.find(x => x.id === id), Store.pin);
+          Personel.sec(Store.personeller.find(x => x.id === id), Store.oturum);
           return;
         }
         App.go('ayarlar');
@@ -173,15 +170,11 @@ Pages.ayarlar = {
       btn.disabled = true;
       btn.textContent = 'Yedek hazırlanıyor…';
       try {
-        const tablolar = ['maddeler', 'faturalar', 'partiler', 'stok_hareketleri', 'majistraller',
-          'majistral_kalemleri', 'sablonlar', 'sablon_kalemleri', 'ayarlar'];
-        const veri = {};
-        for (const t of tablolar) veri[t] = await API.tumunuOku(t);
-        veri.personel = await API.tumunuOku('personel', PERSONEL_ALANLARI);
-        const yedek = { program: 'Majistral Stok', surum: Guncelleme.surum, tarih: new Date().toISOString(), alan: Store.personel, tablolar: veri };
+        const veri = await API.yedekAl();
+        const yedek = { program: 'Majistral Stok', program_surum: Guncelleme.surum, ...veri };
         dosyaIndir(`majistral-yedek-${todayStr()}.json`, JSON.stringify(yedek, null, 1), 'application/json');
-        const toplam = Object.values(veri).reduce((s, x) => s + x.length, 0);
-        toast(`Yedek hazır (${toplam} kayıt). Kaydedileceği yeri seçin.`);
+        const toplam = Object.values(veri.tablolar || {}).reduce((s, x) => s + x.length, 0);
+        toast(`Yedek hazır (${toplam} kayıt). Kaydedileceği yeri seçin; dosyada hasta adları bulunur, güvenli yerde saklayın.`);
       } catch (err) { toast(err.message, 'err'); }
       finally { btn.disabled = false; btn.textContent = 'Yedek al'; }
     };

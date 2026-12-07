@@ -19,9 +19,19 @@ Pages.gecmis = {
         <tbody id="g-body"><tr><td colspan="10" class="loading">Yükleniyor…</td></tr></tbody></table></div></div>`;
 
     let list = [];
+    let sonIstek = 0;
     const yukle = async () => {
-      list = await API.majistraller({ bas: $('#g-bas', el).value, bit: $('#g-bit', el).value });
-      ciz();
+      const no = ++sonIstek;   // yalnızca en son istenen aralığın sonucu ekrana yazılır
+      $('#g-body', el).innerHTML = '<tr><td colspan="10" class="loading">Yükleniyor…</td></tr>';
+      try {
+        const sonuc = await API.majistraller({ bas: $('#g-bas', el).value, bit: $('#g-bit', el).value });
+        if (no !== sonIstek) return;
+        list = sonuc;
+        ciz();
+      } catch (e) {
+        if (no !== sonIstek) return;
+        $('#g-body', el).innerHTML = `<tr><td colspan="10" class="empty txt-err">${esc(e.message)}</td></tr>`;
+      }
     };
     const ciz = () => {
       const a = lower($('#g-ara', el).value);
@@ -40,7 +50,7 @@ Pages.gecmis = {
       $('#g-body', el).innerHTML = s.length ? s.map(x => `
         <tr class="click ${x.durum === 'iptal' ? 'row-off' : ''}" data-id="${x.id}">
           <td>#${x.no}</td><td>${fmtDateTime(x.tarih)}</td>
-          <td><b>${esc(x.ad)}</b>${x.durum === 'iptal' ? ' <span class="tag err">İptal</span>' : ''}</td>
+          <td><b>${esc(x.ad)}</b>${x.durum === 'iptal' ? ` <span class="tag err">İptal${x.iptal_iade === false ? ' (malzeme kullanıldı)' : ''}</span>` : ''}${x.maliyet_eksik ? ' <span class="tag warn" title="Bazı maddelerin alış fiyatı yoktu; maliyet eksik hesaplandı">maliyet eksik</span>' : ''}</td>
           <td>${esc(x.hasta || '')}</td>
           <td class="num">${fmtTL(x.malzeme_maliyeti)}</td><td class="num">${fmtTL(x.ek_maliyet)}</td>
           <td class="num"><b>${fmtTL(x.toplam_maliyet)}</b></td><td class="num">${fmtTL(x.satis_fiyati)}</td>
@@ -70,7 +80,9 @@ const MajistralDetay = {
       const kar = Number(x.satis_fiyati) - Number(x.toplam_maliyet);
       $('.modal-head h2', modal.el).textContent = `#${x.no} · ${x.ad}`;
       modal.body.innerHTML = `
-        ${x.durum === 'iptal' ? `<p class="txt-err">Bu majistral ${fmtDateTime(x.iptal_tarihi)} tarihinde ${esc(x.iptal_eden || '')} tarafından iptal edildi; stoklar geri eklendi.</p>` : ''}
+        ${x.durum === 'iptal' ? `<p class="txt-err">Bu majistral ${fmtDateTime(x.iptal_tarihi)} tarihinde ${esc(x.iptal_eden || '')} tarafından iptal edildi
+          (${x.iptal_iade === false ? 'hazırlanmıştı, malzemeler stoğa dönmedi' : 'kayıt hatası, malzemeler stoğa geri eklendi'})${x.iptal_nedeni ? ': ' + esc(x.iptal_nedeni) : ''}.</p>` : ''}
+        ${x.maliyet_eksik ? '<p class="uyari">Bazı maddelerin alış fiyatı bilinmediği için maliyet eksik hesaplandı (o maddeler 0 TL sayıldı).</p>' : ''}
         <div class="info-grid">
           <div><div class="lbl">Tarih</div><div class="val">${fmtDateTime(x.tarih)}</div></div>
           <div><div class="lbl">Hasta / reçete</div><div class="val">${esc(x.hasta || '–')}</div></div>
@@ -99,18 +111,35 @@ const MajistralDetay = {
       };
       btn('Tekrar hazırla', '', () => { modal.close(); App.go('majistral', { kopya: x }); });
       if (x.durum === 'aktif' && Yetki.yonetici()) {
-        btn('Majistrali iptal et', 'danger', async () => {
-          if (!await confirmDialog('Majistral iptal edilecek ve kullanılan maddeler stoğa geri eklenecek. Emin misiniz?', { okLabel: 'İptal et', danger: true })) return;
-          try {
-            await API.majistralIptal(id);
-            toast('Majistral iptal edildi, stoklar geri eklendi');
-            modal.close();
-            if (onChanged) onChanged();
-          } catch (e) { toast(e.message, 'err'); }
-        });
+        btn('Majistrali iptal et', 'danger', () => MajistralIptal.ac(x, () => { modal.close(); if (onChanged) onChanged(); }));
       }
     } catch (e) {
       modal.body.innerHTML = `<div class="empty txt-err">${esc(e.message)}</div>`;
     }
+  }
+};
+
+/* İptal: kayıt hatası mı (malzeme stoğa döner), hazırlandı ama verilmedi mi (dönmez)? */
+const MajistralIptal = {
+  ac(x, onDone) {
+    openModal({
+      title: `#${x.no} · ${x.ad} — iptal`,
+      body: `
+        <label class="check"><input type="radio" name="mi-tur" value="hata"> <span><b>Kayıt hatası</b> — majistral aslında hazırlanmadı / yanlış girildi. Kullanılan maddeler <b>stoğa geri eklenir</b>.</span></label>
+        <label class="check"><input type="radio" name="mi-tur" value="hazir"> <span><b>Hazırlandı ama verilmedi</b> — malzemeler karıştırıldı, kullanılamaz. Maddeler <b>stoğa dönmez</b>; satış iptal edilir.</span></label>
+        <label>İptal nedeni *<input class="in" id="mi-neden" placeholder="Örn. Hasta almadı / yanlış madde seçilmiş"></label>`,
+      actions: [
+        { label: 'Vazgeç', cls: 'ghost' },
+        { label: 'İptal et', cls: 'danger', onClick: async () => {
+          const tur = $('input[name=mi-tur]:checked')?.value;
+          const neden = $('#mi-neden').value.trim();
+          if (!tur) throw new Error('Kayıt hatası mı, hazırlanmış mı seçin');
+          if (!neden) throw new Error('İptal nedenini yazın');
+          await API.majistralIptal(x.id, tur === 'hata', neden);
+          toast(tur === 'hata' ? 'Majistral iptal edildi, malzemeler stoğa geri eklendi' : 'Majistral iptal edildi (malzemeler stoğa dönmedi)');
+          onDone();
+        } }
+      ]
+    });
   }
 };

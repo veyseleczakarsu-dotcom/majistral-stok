@@ -59,23 +59,38 @@ function setupUpdater() {
     indirilenSurum = info.version;
     if (win && !win.isDestroyed()) win.webContents.send('update-ready', info.version);
   });
-  autoUpdater.on('error', (err) => console.error('Güncelleme hatası:', err?.message || err));
+  autoUpdater.on('error', (err) => {
+    console.error('Güncelleme hatası:', err?.message || err);
+    // Arayüz bir süre sonra yeniden denesin
+    if (win && !win.isDestroyed()) win.webContents.send('update-error', String(err?.message || err));
+  });
   const kontrol = () => autoUpdater.checkForUpdates().catch(() => {});
   kontrol();
   setInterval(kontrol, 60 * 60 * 1000);   // yedek: saatte bir (asıl tetik Supabase'ten 5 sn'de bir)
 }
 
-ipcMain.handle('app-version', () => app.getVersion());
-ipcMain.handle('update-status', () => indirilenSurum);
+// IPC yalnızca programın kendi penceresinin ana çerçevesinden (yerel dosya) kabul edilir
+function guvenliGonderen(e) {
+  const f = e.senderFrame;
+  return !!(win && !win.isDestroyed() && e.sender === win.webContents && f && f === win.webContents.mainFrame &&
+            typeof f.url === 'string' && f.url.startsWith('file://'));
+}
+const guvenli = (ad, fn) => ipcMain.handle(ad, (e, ...a) => {
+  if (!guvenliGonderen(e)) throw new Error('Yetkisiz istek');
+  return fn(...a);
+});
+
+guvenli('app-version', () => app.getVersion());
+guvenli('update-status', () => indirilenSurum);
 let kontrolSuruyor = false;
-ipcMain.handle('check-update', async () => {
+guvenli('check-update', async () => {
   if (!app.isPackaged || !autoUpdater || kontrolSuruyor || indirilenSurum) return false;
   kontrolSuruyor = true;
   try { await autoUpdater.checkForUpdates(); } catch { /* sonraki denemede */ }
   finally { kontrolSuruyor = false; }
   return true;
 });
-ipcMain.handle('install-update', () => {
+guvenli('install-update', () => {
   if (indirilenSurum && autoUpdater) setImmediate(() => autoUpdater.quitAndInstall(true, true));
   return !!indirilenSurum;
 });

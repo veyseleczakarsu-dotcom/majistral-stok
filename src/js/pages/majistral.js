@@ -14,6 +14,7 @@ Pages.majistral = {
     let satisElle = false;
     let aktifSablon = null;
     let kirli = false;
+    let islemId = yeniIslemId();   // aynı majistral tekrar gönderilirse sunucu ikinci kez düşmez
     App.isDirty = () => kirli;
     App.guard = async () => !kirli || confirmDialog('Kaydedilmemiş majistral bilgileri kaybolacak. Çıkmak istiyor musunuz?', { okLabel: 'Çık', danger: true });
 
@@ -93,7 +94,22 @@ Pages.majistral = {
       hesapla();
     });
 
+    /*
+     * Şablon yükleme ve ölçekleme (birim çevrimli):
+     *  - Şablonun hazırlanan miktarı ile hedef miktar aynı türde birime çevrilir (g↔mg, ml↔cc↔L).
+     *  - Uyumsuz birimde (ör. g → ml) ölçekleme yapılmaz.
+     *  - Ölçek sonrası 0'a yuvarlanan kalem varsa durdurulur.
+     *  - Satırların hangi hazırlanan miktara göre olduğu (olcekliMiktar) saklanır; kayıtta uyuşmazsa uyarılır.
+     */
+    let olcekli = null;   // { miktar, birim } — satırların karşılık geldiği hazırlanan miktar
     function sablonYukle(s, carpan = 1) {
+      const kalemler = [...s.sablon_kalemleri].sort((a, b) => a.sira - b.sira)
+        .map(k => ({ madde_id: k.madde_id, ad: k.maddeler?.ad, miktar: r3(k.miktar * carpan), asil: Number(k.miktar) }));
+      const sifir = kalemler.filter(k => k.miktar <= 0);
+      if (sifir.length) {
+        toast(`Ölçek çok küçük: ${sifir.map(k => k.ad).join(', ')} 0'a yuvarlanıyor. Daha büyük miktar seçin ya da şablonda mg/ml gibi küçük birim kullanın.`, 'err');
+        return false;
+      }
       aktifSablon = s;
       $('#m-ad').value = s.ad;
       if (carpan === 1) {
@@ -103,33 +119,42 @@ Pages.majistral = {
         if (s.kar_orani !== null && s.kar_orani !== undefined) $('#m-kar').value = numIn(s.kar_orani, 2);
       }
       satisElle = false;
-      const kalemler = [...s.sablon_kalemleri].sort((a, b) => a.sira - b.sira)
-        .map(k => ({ madde_id: k.madde_id, ad: k.maddeler?.ad, miktar: r2Miktar(k.miktar * carpan) }));
       editor.setRows(kalemler);
+      olcekli = { miktar: parseNum($('#m-hmiktar').value), birim: $('#m-hbirim').value };
       olcekKutusu();
+      return true;
     }
-    const r2Miktar = n => Math.round(n * 1000) / 1000;
 
     function olcekKutusu() {
       const box = $('#m-olcek');
       if (!aktifSablon || !(Number(aktifSablon.hazirlanan_miktar) > 0)) { box.classList.add('hidden'); return; }
       box.classList.remove('hidden');
       box.innerHTML = `<span>Şablon <b>${fmtNum(aktifSablon.hazirlanan_miktar)} ${esc(aktifSablon.hazirlanan_birim || '')}</b> için.
-        Farklı miktar hazırlayacaksanız yukarıdaki "Hazırlanan miktar"ı değiştirip</span>
+        Farklı miktar hazırlayacaksanız yukarıdaki "Hazırlanan miktar"ı ve birimini değiştirip</span>
         <button class="btn sm" id="m-olcekle">Miktarları ölçekle</button>`;
       $('#m-olcekle').onclick = () => {
         const yeni = parseNum($('#m-hmiktar').value);
+        const yeniBirim = $('#m-hbirim').value;
         if (!(yeni > 0)) return toast('Önce hazırlanacak miktarı girin', 'err');
-        sablonYukle(aktifSablon, yeni / Number(aktifSablon.hazirlanan_miktar));
-        $('#m-hmiktar').value = numIn(yeni);
-        hesapla();
-        toast(`Miktarlar ${fmtNum(yeni / Number(aktifSablon.hazirlanan_miktar))} katına göre ayarlandı`);
+        const tabanBirim = aktifSablon.hazirlanan_birim || yeniBirim;
+        const cevrilen = birimCevir(yeni, yeniBirim, tabanBirim);
+        if (cevrilen === null) {
+          return toast(`Şablon ${tabanBirim} biriminde; ${yeniBirim} ile ölçeklenemez. Aynı türde birim seçin (g/mg ya da ml/cc/L).`, 'err');
+        }
+        const carpan = cevrilen / Number(aktifSablon.hazirlanan_miktar);
+        if (sablonYukle(aktifSablon, carpan)) {
+          $('#m-hmiktar').value = numIn(yeni);
+          $('#m-hbirim').value = yeniBirim;
+          olcekli = { miktar: yeni, birim: yeniBirim };
+          hesapla();
+          toast(`Miktarlar ${fmtNum(carpan, 4)} katına göre ayarlandı`);
+        }
       };
     }
 
     $('#m-sablon').onchange = e => {
       const s = sablonlar.find(x => x.id === e.target.value);
-      if (s) sablonYukle(s); else { aktifSablon = null; olcekKutusu(); }
+      if (s) sablonYukle(s); else { aktifSablon = null; olcekli = null; olcekKutusu(); }
       hesapla();
     };
 
@@ -138,7 +163,8 @@ Pages.majistral = {
       $('#m-ek').value = '0';
       $('#m-kar').value = numIn(isNaN(karVars) ? 0 : karVars, 2);
       $('#m-sablon').value = '';
-      aktifSablon = null; satisElle = false; kirli = false;
+      aktifSablon = null; satisElle = false; kirli = false; olcekli = null;
+      islemId = yeniIslemId();
       editor.setRows([]);
       olcekKutusu();
       hesapla();
@@ -146,38 +172,53 @@ Pages.majistral = {
     $('#m-temizle').onclick = temizle;
 
     // Kaydet
+    let kaydediliyor = false;
     $('#m-kaydet').onclick = async e => {
+      if (kaydediliyor) return;
       const btn = e.currentTarget;
+      kaydediliyor = true;
+      btn.disabled = true;   // çift tıklamada iki kayıt olmasın
       try {
         const ad = $('#m-ad').value.trim();
         const rows = editor.getRows();
         if (!ad) throw new Error('Majistral adını girin');
         if (!rows.length) throw new Error('En az bir madde ekleyin');
         if (ozet.hatalar.length) throw new Error('Önce kırmızı işaretli sorunları düzeltin');
-        const ek = parseNum($('#m-ek').value) || 0;
-        if (ek < 0) throw new Error('Ek maliyet negatif olamaz');
-        const satis = parseNum($('#m-satis').value);
+        const ek = sayiAlan($('#m-ek').value, 'Ek maliyet', { bos: 0, min: 0, ondalik: 2 });
+        const satis = sayiAlan($('#m-satis').value, 'Satış fiyatı', { min: 0, ondalik: 2 });
+        const kar = $('#m-kar').value.trim() === '' ? null : sayiAlan($('#m-kar').value, 'Kâr oranı', { min: -100, ondalik: 2 });
+        const hm = $('#m-hmiktar').value.trim() === '' ? null : sayiAlan($('#m-hmiktar').value, 'Hazırlanan miktar', { min: 0.001 });
         const toplam = r2(ozet.toplam + ek);
-        const fiyatsiz = rows.filter(r => !(Number(r.madde.son_alis_fiyati) > 0)).map(r => r.madde.ad);
+        const fiyatsiz = rows.filter(r => !r.madde.fiyat_var).map(r => r.madde.ad);
+
+        // Şablonla hazırlanan miktar sonradan değiştirildiyse ölçek uyuşmazlığını sor
+        let olcekUyari = '';
+        if (aktifSablon && olcekli && hm !== null &&
+            (hm !== olcekli.miktar || $('#m-hbirim').value !== olcekli.birim)) {
+          olcekUyari = `<br><br><span class="txt-err">Dikkat: madde miktarları ${fmtNum(olcekli.miktar)} ${esc(olcekli.birim)} için,
+            hazırlanan miktar ise ${fmtNum(hm)} ${esc($('#m-hbirim').value)} yazılı. "Miktarları ölçekle"yi kullanmadıysanız formül orantısız olabilir.</span>`;
+        }
 
         const ok = await confirmDialog(
           `<b>${esc(ad)}</b> kaydedilecek ve kullanılan ${rows.length} madde stoktan düşülecek.<br><br>
            Toplam maliyet: <b>${fmtTL(toplam)}</b> · Satış: <b>${fmtTL(satis)}</b>` +
-          (fiyatsiz.length ? `<br><br><span class="txt-err">Şu maddelerin alış fiyatı yok, maliyete 0 TL olarak girecek: ${fiyatsiz.map(esc).join(', ')}</span>` : ''),
+          (fiyatsiz.length ? `<br><br><span class="txt-err">Şu maddelerin alış fiyatı bilinmiyor; maliyet eksik hesaplanacak ve kayıt "maliyet eksik" olarak işaretlenecek: ${fiyatsiz.map(esc).join(', ')}</span>` : '') +
+          olcekUyari,
           { okLabel: 'Kaydet' });
         if (!ok) return;
 
-        btn.disabled = true;
         const id = await API.majistralKaydet({
+          islem_id: islemId,
           ad,
           hasta: $('#m-hasta').value.trim(),
           aciklama: $('#m-aciklama').value.trim(),
           sablon_id: aktifSablon?.id || null,
-          hazirlanan_miktar: parseNum($('#m-hmiktar').value) || null,
+          hazirlanan_miktar: hm,
           hazirlanan_birim: $('#m-hbirim').value,
           ek_maliyet: ek,
-          kar_orani: isNaN(parseNum($('#m-kar').value)) ? null : parseNum($('#m-kar').value),
-          satis_fiyati: isNaN(satis) ? null : satis,
+          kar_orani: kar,
+          satis_fiyati: satis,
+          beklenen_maliyet: toplam,
           kalemler: rows.map(r => ({ madde_id: r.madde_id, miktar: r.miktar }))
         });
         kirli = false;
@@ -185,9 +226,13 @@ Pages.majistral = {
         App.go('gecmis', { ac: id });
       } catch (err) {
         toast(err.message, 'err');
-        // Stok başka bir bilgisayardan değişmiş olabilir: güncel stokları çek
-        Store.maddeleriYukle().then(() => editor.update()).catch(() => {});
+        // Stok ya da fiyat başka bir bilgisayardan değişmiş olabilir: güncel değerleri çek
+        Store.maddeleriYukle().then(() => {
+          editor.update();
+          if (err.kod === 'MALIYET') { satisElle = false; hesapla(); toast('Maliyet güncel fiyatlarla yeniden hesaplandı; kontrol edip tekrar kaydedin.'); }
+        }).catch(() => {});
       } finally {
+        kaydediliyor = false;
         btn.disabled = false;
       }
     };

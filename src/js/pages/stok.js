@@ -2,7 +2,8 @@
 window.Pages = window.Pages || {};
 
 const BIRIMLER = ['g', 'mg', 'ml', 'L', 'cc', 'IU', 'adet'];
-const HAREKET_TUR = { giris: 'Fatura girişi', majistral: 'Majistral', majistral_iptal: 'Majistral iptali', duzeltme: 'Stok düzeltme' };
+const HAREKET_TUR = { giris: 'Fatura girişi', majistral: 'Majistral', majistral_iptal: 'Majistral iptali (stoğa dönüş)', duzeltme: 'Stok düzeltme',
+  fire: 'Fire', imha: 'İmha', iade: 'Tedarikçiye iade', sayim: 'Sayım farkı', fatura_iptal: 'Fatura iptali' };
 
 Pages.stok = {
   title: 'Stok',
@@ -106,15 +107,16 @@ const MaddeForm = {
         {
           label: 'Kaydet', cls: 'primary', onClick: async () => {
             const veri = {
+              id: madde?.id || null,
               ad: $('#mf-ad').value.trim(),
               birim: $('#mf-birim').value,
-              kritik_stok: parseNum($('#mf-kritik').value) || 0,
+              kritik_stok: sayiAlan($('#mf-kritik').value, 'Kritik seviye', { bos: 0, min: 0 }),
               notlar: $('#mf-not').value.trim() || null
             };
             if (!veri.ad) throw new Error('Madde adını girin');
-            if (veri.kritik_stok < 0) throw new Error('Kritik seviye negatif olamaz');
             if (birimKilit) delete veri.birim;
-            const kayit = madde ? await API.maddeGuncelle(madde.id, veri) : await API.maddeEkle(veri);
+            const id = await API.maddeKaydet(veri);
+            const kayit = { ...veri, id };
             await Store.maddeleriYukle();
             toast(madde ? 'Madde güncellendi' : 'Madde eklendi');
             if (onSaved) onSaved(kayit);
@@ -153,7 +155,7 @@ const StokDetay = {
         </div>
         <div class="actions" style="margin-bottom:16px">
           <button class="btn" data-a="duzenle">Düzenle</button>
-          <button class="btn" data-a="duzelt" ${Yetki.attr()}>Stok düzelt (fire / imha / sayım)</button>
+          <button class="btn" data-a="duzelt" ${Yetki.attr()}>Stok işlemi (fire / imha / iade / sayım)</button>
           <button class="btn ${m.aktif ? 'danger' : ''}" data-a="aktif" ${Yetki.attr()}>${m.aktif ? 'Pasife al' : 'Aktifleştir'}</button>
           ${!partiler.length ? `<button class="btn danger" data-a="sil" ${Yetki.attr()}>Sil</button>` : ''}
         </div>
@@ -163,7 +165,7 @@ const StokDetay = {
           <tbody>${partiler.length ? partiler.map(p => `
             <tr class="${Number(p.kalan) <= 0 ? 'muted' : ''}">
               <td>${fmtDate(p.giris_tarihi)}</td>
-              <td>${p.faturalar ? esc(p.faturalar.tedarikci) + (p.faturalar.fatura_no ? ' · ' + esc(p.faturalar.fatura_no) : '') : '<span class="muted">Stok düzeltme</span>'}</td>
+              <td>${p.faturalar ? esc(p.faturalar.tedarikci) + (p.faturalar.fatura_no ? ' · ' + esc(p.faturalar.fatura_no) : '') + (p.faturalar.durum === 'iptal' ? ' <span class="tag err">iptal</span>' : '') : '<span class="muted">Sayım fazlası</span>'}</td>
               <td>${esc(p.parti_no || '–')}</td>
               <td>${Number(p.kalan) > 0 ? sktTag(p.skt, gun) : fmtDate(p.skt)}</td>
               <td class="num">${fmtNum(p.miktar)}</td>
@@ -177,7 +179,7 @@ const StokDetay = {
             <tr><td>${fmtDateTime(h.tarih)}</td><td>${HAREKET_TUR[h.tur] || h.tur}</td>
               <td>${h.majistraller ? '#' + h.majistraller.no + ' ' + esc(h.majistraller.ad)
                 : h.faturalar ? esc(h.faturalar.tedarikci) + (h.faturalar.fatura_no ? ' · ' + esc(h.faturalar.fatura_no) : '')
-                : esc(h.aciklama || '')}</td>
+                : ''}${h.aciklama && !h.majistraller ? `<div class="small muted">${esc(h.aciklama)}</div>` : h.majistraller && h.tur === 'majistral_iptal' ? `<div class="small muted">${esc(h.aciklama || '')}</div>` : ''}</td>
               <td>${esc(h.partiler?.parti_no || '')}</td>
               <td class="num ${Number(h.miktar) < 0 ? 'txt-err' : 'txt-ok'}">${Number(h.miktar) > 0 ? '+' : ''}${fmtNum(h.miktar)} ${esc(m.birim)}</td>
               <td class="small muted">${esc(h.kullanici || '')}</td></tr>`).join('') : emptyRow(6, 'Hareket yok')}
@@ -191,7 +193,7 @@ const StokDetay = {
           if (a === 'duzenle') MaddeForm.ac(m, () => { degisti = true; yenile(); });
           if (a === 'duzelt') StokDuzelt.ac(m, partiler, () => { degisti = true; yenile(); });
           if (a === 'aktif') {
-            await API.maddeGuncelle(m.id, { aktif: !m.aktif });
+            await API.maddeDurum(m.id, !m.aktif);
             degisti = true; toast(m.aktif ? 'Madde pasife alındı' : 'Madde aktifleştirildi'); yenile();
           }
           if (a === 'sil' && await confirmDialog(`<b>${esc(m.ad)}</b> silinsin mi?`, { okLabel: 'Sil', danger: true })) {
@@ -206,56 +208,66 @@ const StokDetay = {
   }
 };
 
-/* Stok düzeltme penceresi */
+/* Stok işlemleri (yönetici): fire, imha, tedarikçiye iade, sayım */
+const STOK_ISLEM = {
+  fire: 'Fire / kırılma / dökülme',
+  imha: 'İmha (SKT geçti, bozuldu)',
+  iade: 'Tedarikçiye iade',
+  sayim: 'Sayım (sayılan miktarı girin)'
+};
 const StokDuzelt = {
   ac(m, partiler, onSaved) {
     const acik = partiler.filter(p => Number(p.kalan) > 0);
     openModal({
-      title: `Stok düzelt — ${m.ad}`,
+      title: `Stok işlemi — ${m.ad}`,
       body: `
         <label>İşlem<select id="sd-tur">
-          <option value="azalt">Stoktan düş (fire, imha, kırılma, sayım eksiği)</option>
-          <option value="arttir">Stoğa ekle (sayım fazlası)</option>
+          ${Object.entries(STOK_ISLEM).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}
         </select></label>
         <div class="form-grid">
-          <label>Miktar (${esc(m.birim)}) *<input class="in num" id="sd-miktar" inputmode="decimal"></label>
+          <label id="sd-miktar-l">Düşülecek miktar (${esc(m.birim)}) *<input class="in num" id="sd-miktar" inputmode="decimal"></label>
           <label id="sd-parti-l">Hangi partiden<select id="sd-parti">
             <option value="">Otomatik (SKT'si en yakın / geçmiş olandan başla)</option>
             ${acik.map(p => `<option value="${p.id}">${esc(p.parti_no || 'Partisiz')} · SKT ${fmtDate(p.skt)} · kalan ${fmtNum(p.kalan)}</option>`).join('')}
           </select></label>
-          <label id="sd-pno-l" class="hidden">Parti no<input class="in" id="sd-pno"></label>
-          <label id="sd-skt-l" class="hidden">SKT<input class="in" type="date" id="sd-skt"></label>
+          <label id="sd-say-l" class="hidden">Sayılan miktar (${esc(m.birim)}) *<input class="in num" id="sd-sayilan" inputmode="decimal"></label>
+          <label id="sd-pno-l" class="hidden">Fazla çıkarsa parti no<input class="in" id="sd-pno"></label>
+          <label id="sd-skt-l" class="hidden">Fazla çıkarsa SKT<input class="in" type="date" id="sd-skt"></label>
         </div>
-        <label>Neden / açıklama *<input class="in" id="sd-aciklama" placeholder="Örn. SKT geçti, imha edildi"></label>
-        <p class="hint">Mevcut stok: ${fmtNum(m.stok)} ${esc(m.birim)}. Stoğa eklenen miktarın maliyeti son alış fiyatından hesaplanır.</p>`,
+        <label>Açıklama <span id="sd-zorunlu">*</span><input class="in" id="sd-aciklama" placeholder="Örn. Şişe kırıldı / SKT geçti / Depoya iade"></label>
+        <p class="hint">Sistemdeki toplam stok: <b>${fmtNum(m.stok)} ${esc(m.birim)}</b>.
+          Sayımda fark otomatik hesaplanır; eksikse SKT'si geçmiş/en yakın partiden düşülür, fazlaysa son alış fiyatıyla yeni parti açılır.</p>`,
       actions: [
         { label: 'Vazgeç', cls: 'ghost' },
         {
           label: 'Kaydet', cls: 'primary', onClick: async () => {
             const tur = $('#sd-tur').value;
-            const miktar = parseNum($('#sd-miktar').value);
             const aciklama = $('#sd-aciklama').value.trim();
-            if (!(miktar > 0)) throw new Error('Geçerli bir miktar girin');
-            if (!aciklama) throw new Error('Nedenini yazın');
-            await API.stokDuzelt({
-              p_madde: m.id,
-              p_miktar: tur === 'azalt' ? -miktar : miktar,
-              p_aciklama: aciklama,
-              p_parti: tur === 'azalt' ? ($('#sd-parti').value || null) : null,
-              p_parti_no: tur === 'arttir' ? ($('#sd-pno').value.trim() || null) : null,
-              p_skt: tur === 'arttir' ? ($('#sd-skt').value || null) : null
-            });
-            toast('Stok güncellendi');
+            const p = { madde_id: m.id, tur, aciklama };
+            if (tur === 'sayim') {
+              p.sayilan = sayiAlan($('#sd-sayilan').value, 'Sayılan miktar', { min: 0 });
+              p.parti_no = $('#sd-pno').value.trim();
+              p.skt = $('#sd-skt').value || null;
+              const fark = r3(p.sayilan - Number(m.stok));
+              if (fark === 0) { toast('Fark yok, stok zaten doğru.'); return; }
+              if (!await confirmDialog(`Sistemde ${fmtNum(m.stok)}, sayılan ${fmtNum(p.sayilan)} ${esc(m.birim)}.<br>Fark: <b>${fark > 0 ? '+' : ''}${fmtNum(fark)} ${esc(m.birim)}</b> işlenecek. Onaylıyor musunuz?`, { okLabel: 'İşle' })) return false;
+            } else {
+              p.miktar = sayiAlan($('#sd-miktar').value, 'Miktar', { min: 0.001 });
+              p.parti_id = $('#sd-parti').value || null;
+              if (!aciklama) throw new Error('Açıklama yazın');
+            }
+            const sonuc = await API.stokIslem(p);
+            toast(sonuc || 'Stok güncellendi');
             if (onSaved) onSaved();
           }
         }
       ]
     });
     $('#sd-tur').onchange = e => {
-      const az = e.target.value === 'azalt';
-      $('#sd-parti-l').classList.toggle('hidden', !az);
-      $('#sd-pno-l').classList.toggle('hidden', az);
-      $('#sd-skt-l').classList.toggle('hidden', az);
+      const say = e.target.value === 'sayim';
+      ['#sd-miktar-l', '#sd-parti-l'].forEach(s => $(s).classList.toggle('hidden', say));
+      ['#sd-say-l', '#sd-pno-l', '#sd-skt-l'].forEach(s => $(s).classList.toggle('hidden', !say));
+      $('#sd-zorunlu').textContent = say ? '(isteğe bağlı)' : '*';
     };
   }
 };
@@ -264,12 +276,12 @@ const StokDuzelt = {
 function stokCsv(list) {
   if (!list.length) return toast('Aktarılacak madde yok', 'err');
   const sayi = (n, d = 3) => numIn(Number(n) || 0, d);
-  const hucre = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const hucre = (v, i) => csvHucre(v, i <= 1 || i === 7 || i === 9);   // metin sütunları formüle karşı korunur
   const satirlar = [
     ['Madde', 'Birim', 'Stok', 'Kullanılabilir (SKT geçerli)', 'SKT geçmiş', 'Son alış birim maliyeti (TL)', 'Stok değeri (TL)', 'En yakın SKT', 'Kritik seviye', 'Durum'],
     ...list.map(m => [m.ad, m.birim, sayi(m.stok), sayi(m.gecerli_stok), sayi(m.skt_gecmis_stok), sayi(m.son_alis_fiyati, 4),
       sayi(m.stok_degeri, 2), m.en_yakin_skt ? fmtDate(m.en_yakin_skt) : '', sayi(m.kritik_stok),
       !m.aktif ? 'Pasif' : Number(m.stok) <= 0 ? 'Stokta yok' : m.kritik ? 'Kritik' : 'Var'])
   ];
-  dosyaIndir(`stok-${todayStr()}.csv`, '\ufeff' + satirlar.map(r => r.map(hucre).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+  dosyaIndir(`stok-${todayStr()}.csv`, '\ufeff' + satirlar.map(r => r.map((v, i) => hucre(v, i)).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
 }

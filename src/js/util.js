@@ -8,16 +8,51 @@ function esc(v) {
   return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// "1.250,5" / "1250,5" / "1250.5" → 1250.5
+/*
+ * Türkçe sayı okuma. Ondalık ayırıcı virgüldür; nokta binlik ayırıcıdır.
+ *   "1250" "1.250" "1.250,5" "2,5" → 1250, 1250, 1250.5, 2.5
+ *   "2.5" (noktadan sonra 3 hane değil) → 2,5 kabul edilir (yaygın yazım)
+ *   "1.2,5", "1 2", "1,2,3", "12.34.5" → geçersiz (NaN)
+ * Boş giriş NaN döner; sonlu olmayan değerler reddedilir.
+ */
 function parseNum(v) {
   if (v === null || v === undefined) return NaN;
-  let s = String(v).trim().replace(/\s/g, '');
+  const s = String(v).trim();
   if (!s) return NaN;
-  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-  return /^-?\d*\.?\d+$/.test(s) ? Number(s) : NaN;
+  let n;
+  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) n = Number(s.replace(/\./g, '').replace(',', '.'));   // 1.250 / 1.250,5
+  else if (/^-?\d+(,\d+)?$/.test(s)) n = Number(s.replace(',', '.'));                               // 1250 / 2,5
+  else if (/^-?\d+\.\d{1,2}$|^-?\d+\.\d{4,}$/.test(s)) n = Number(s);                                 // 2.5 / 0.0005
+  else return NaN;
+  return Number.isFinite(n) ? n : NaN;
+}
+
+// Boşsa varsayılanı, doluysa geçerli sayıyı döndürür; geçersizse hata fırlatır
+function sayiAlan(v, alan, { bos = NaN, min = -Infinity, max = Infinity, ondalik = 3 } = {}) {
+  if (v === null || v === undefined || String(v).trim() === '') {
+    if (Number.isNaN(bos)) throw new Error(`${alan}: değer girin`);
+    return bos;
+  }
+  const n = parseNum(v);
+  if (Number.isNaN(n)) throw new Error(`${alan}: "${v}" geçerli bir sayı değil (ondalık için virgül kullanın, ör. 2,5)`);
+  if (n < min || n > max) throw new Error(`${alan}: ${min === 0 ? '0 veya daha büyük' : 'geçersiz aralık'} olmalı`);
+  if (Math.round(n * 10 ** ondalik) / 10 ** ondalik !== n) throw new Error(`${alan}: en fazla ${ondalik} ondalık basamak girilebilir`);
+  return n;
 }
 
 const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+const r3 = n => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
+const yeniIslemId = () => (crypto.randomUUID ? crypto.randomUUID()
+  : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }));
+
+// Birim çevrimi: aynı türdeki birimleri ortak tabana çevirir (kütle: mg, hacim: ml)
+const BIRIM_TABAN = { g: ['kutle', 1000], mg: ['kutle', 1], ml: ['hacim', 1], cc: ['hacim', 1], L: ['hacim', 1000] };
+function birimCevir(miktar, kaynak, hedef) {
+  if (kaynak === hedef) return miktar;
+  const a = BIRIM_TABAN[kaynak], b = BIRIM_TABAN[hedef];
+  if (!a || !b || a[0] !== b[0]) return null;   // çevrilemez (ör. g → ml, adet, IU)
+  return miktar * a[1] / b[1];
+}
 const _tl = new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY' });
 const fmtTL = n => _tl.format(Number(n) || 0);
 const fmtTLd = (n, d = 4) => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', minimumFractionDigits: 2, maximumFractionDigits: d }).format(Number(n) || 0);
@@ -68,6 +103,10 @@ function toast(msg, type = 'ok') {
  * openModal({ title, body, actions:[{label, cls, onClick}], wide })
  * onClick false döndürürse pencere açık kalır. Hata fırlatırsa mesaj gösterilir.
  */
+const acikPencereler = new Set();
+// Kilit ekranında açık pencereler kapatılır (yetkisiz kişinin önceki işi onaylamasın)
+function tumPencereleriKapat() { [...acikPencereler].forEach(c => c()); }
+
 function openModal({ title, body, actions = [], wide = false, onClose } = {}) {
   const root = $('#modal-root');
   const wrap = document.createElement('div');
@@ -82,6 +121,7 @@ function openModal({ title, body, actions = [], wide = false, onClose } = {}) {
   const close = () => {
     if (closed) return;
     closed = true;
+    acikPencereler.delete(close);
     wrap.remove();
     document.removeEventListener('keydown', onKey);
     if (onClose) onClose();
@@ -110,6 +150,7 @@ function openModal({ title, body, actions = [], wide = false, onClose } = {}) {
   });
 
   root.appendChild(wrap);
+  acikPencereler.add(close);
   const first = $('input, select, textarea', bodyEl);
   if (first) setTimeout(() => first.focus(), 30);
   return { close, body: bodyEl, el: wrap };
@@ -164,4 +205,11 @@ function dosyaIndir(ad, icerik, tur) {
   a.href = url; a.download = ad;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// CSV hücresi: Excel'in formül olarak çalıştırmaması için =,+,-,@ ile başlayan metinlere ' eklenir
+function csvHucre(v, metin = true) {
+  let s = String(v ?? '');
+  if (metin && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return `"${s.replace(/"/g, '""')}"`;
 }

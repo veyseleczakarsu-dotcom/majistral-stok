@@ -62,7 +62,8 @@ function KalemEditor({ rows = [], onChange = () => {}, stokKontrol = true } = {}
 
       set('birim', esc(madde.birim));
       const gecerli = isNaN(miktar) || miktar <= 0;
-      if (gecerli) hatalar.push(`${madde.ad}: miktar girin`);
+      if (gecerli) hatalar.push(`${madde.ad}: miktar girin (ondalık için virgül, ör. 2,5)`);
+      else if (r3(miktar) !== miktar) { hatalar.push(`${madde.ad}: en fazla 3 ondalık (daha küçük miktar için mg kullanın)`); tr.classList.add('row-err'); }
 
       if (stokKontrol) {
         kullanilan[madde.id] = (kullanilan[madde.id] || 0) + (gecerli ? 0 : miktar);
@@ -75,7 +76,7 @@ function KalemEditor({ rows = [], onChange = () => {}, stokKontrol = true } = {}
       }
 
       const bf = Number(madde.son_alis_fiyati) || 0;
-      set('bf', bf ? `${fmtTLd(bf)} / ${esc(madde.birim)}` : '<span class="tag warn">Fiyat yok</span>');
+      set('bf', madde.fiyat_var ? `${fmtTLd(bf)} / ${esc(madde.birim)}` : '<span class="tag warn" title="Faturalı alış yok; maliyet eksik hesaplanır">Fiyat yok</span>');
       const t = gecerli ? 0 : r2(miktar * bf);
       set('tutar', gecerli ? '' : fmtTL(t));
       toplam += t;

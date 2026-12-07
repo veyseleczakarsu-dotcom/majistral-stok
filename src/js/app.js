@@ -73,8 +73,7 @@ const App = {
     try { await Personel.yukle(); } catch (e) { toast(e.message, 'err'); }
     const devam = Guncelleme.devamBilgisi();
     const dp = devam && Store.personeller.find(p => p.ad === devam.personel);
-    if (dp && !dp.pin_var) {
-      Personel.sec(dp);
+    if (dp && !dp.pin_var && await Personel.dene(dp)) {
       this.go(Pages[devam.sayfa] ? devam.sayfa : 'pano');
       toast(`Program güncellendi (sürüm ${Guncelleme.surum || ''})`);
     } else if (dp) {
@@ -145,14 +144,16 @@ const Personel = {
   },
 
   temizle() {
+    if (Store.oturum) API.personelCikis(Store.oturum).catch(() => {});
     Store.personel = '';
     Store.personelId = null;
     Store.yonetici = false;
-    Store.pin = null;
+    Store.oturum = null;
     $('#aktif-personel').textContent = '';
   },
 
   goster(mesaj) {
+    tumPencereleriKapat();
     this.temizle();
     $('#personel-kilit').classList.remove('hidden');
     $('#pk-aciklama').textContent = mesaj || 'Kim çalışıyor? İşlemler seçtiğiniz kişinin adıyla kaydedilir.';
@@ -170,25 +171,26 @@ const Personel = {
     }
   },
 
-  // PIN'i varsa sorar; doğruysa seçer
+  // PIN'i varsa sorar; sunucu doğrularsa oturum anahtarı verir
   async dene(p) {
-    let pin = null;
+    let pin = '';
     if (p.pin_var) {
       pin = await pinSor({ title: p.ad, mesaj: `${p.ad} için PIN girin` });
       if (pin === null) return false;
-      try {
-        if (!await API.pinDogrula(p.id, pin)) { toast('PIN hatalı', 'err'); return false; }
-      } catch (e) { toast(e.message, 'err'); return false; }
     }
-    this.sec(p, pin);
-    return true;
+    try {
+      const token = await API.personelGiris(p.id, pin);
+      if (!token) { toast('PIN hatalı', 'err'); return false; }
+      this.sec(p, token);
+      return true;
+    } catch (e) { toast(e.message, 'err'); return false; }
   },
 
-  sec(p, pin = null) {
+  sec(p, token) {
     Store.personel = p.ad;
     Store.personelId = p.id;
     Store.yonetici = !!p.yonetici;
-    Store.pin = pin;
+    Store.oturum = token;
     $('#aktif-personel').textContent = p.ad + (p.yonetici ? ' (yönetici)' : '');
     $('#personel-kilit').classList.add('hidden');
     this.sonEtkinlik = Date.now();
@@ -205,11 +207,11 @@ const Personel = {
       const ad = $('#pk-ad').value.trim();
       if (!ad) return toast('Personel adını yazın', 'err');
       try {
-        const yeni = await API.personelEkle(ad);
+        const id = await API.personelIlkEkle(ad);
         await this.yukle();
         $('#pk-ad').value = '';
-        this.sec(yeni);
-        toast(yeni.yonetici ? `${ad} yönetici olarak eklendi. Ayarlar'dan kendinize PIN belirlemeniz önerilir.` : `${ad} eklendi`);
+        const p = Store.personeller.find(x => x.id === id);
+        if (p && await this.dene(p)) toast(`${ad} yönetici olarak eklendi. Ayarlar'dan kendinize PIN belirleyin.`);
       } catch (e) { toast(e.message, 'err'); }
     };
     $('#pk-ekle-btn').onclick = ekle;
@@ -252,6 +254,8 @@ const Guncelleme = {
   baslat() {
     if (!window.appInfo?.onUpdateReady) return;
     window.appInfo.onUpdateReady(v => this.hazirOldu(v));
+    // İndirme başarısız olursa 1 dakika sonra aynı sürümü yeniden dene
+    window.appInfo.onUpdateError?.(() => { setTimeout(() => { this.istenen = null; }, 60 * 1000); });
     window.appInfo.updateStatus().then(v => { if (v) this.hazirOldu(v); }).catch(() => {});
     setInterval(() => this.kontrol(), 5000);
   },
