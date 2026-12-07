@@ -1782,5 +1782,7 @@ grant execute on function
   public.yedek_al(uuid), public.surum_bildir(text)
 to authenticated;
 grant execute on function public.surum_bildir(text) to anon;
+-- v_stok görünümü çağıranın yetkisiyle çalışır ve tarih için _bugun() kullanır
+grant execute on function public._bugun() to authenticated;
 
 insert into public.sema_surumu (surum) values (5);
