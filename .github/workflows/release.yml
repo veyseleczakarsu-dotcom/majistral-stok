@@ -56,8 +56,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           SURUM=$(node -p "require('./package.json').version")
+          # electron-builder dosyayı "Majistral Stok Setup x.exe" adıyla üretir, latest.yml ise
+          # boşlukları tire olarak bekler; gh boşlukları noktaya çevireceği için önce yeniden adlandır.
+          cd dist
+          for f in *" "*; do [ -e "$f" ] && mv -v "$f" "${f// /-}"; done
+          cd ..
           ls -la dist
           grep -q "version: $SURUM" dist/latest.yml || { echo "latest.yml surumu uyusmuyor"; exit 1; }
+          # latest.yml'de adı geçen her dosya gerçekten yüklenecek mi?
+          for u in $(grep -E '^\s*(- )?url:|^path:' dist/latest.yml | awk '{print $NF}' | sort -u); do
+            [ -f "dist/$u" ] || { echo "latest.yml'deki dosya yok: $u"; exit 1; }
+          done
           gh release create "v$SURUM" dist/*.exe dist/*.blockmap dist/latest.yml \
             --repo "$GITHUB_REPOSITORY" --title "$SURUM" --notes "Majistral Stok $SURUM" --target "$GITHUB_SHA"
 
