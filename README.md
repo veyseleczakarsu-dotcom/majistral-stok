@@ -9,6 +9,8 @@ Eczane için majistral hammadde stok ve maliyet programı (Electron + Supabase).
 - **Stok:** Elinizde ne kadar olduğu, son alış fiyatı, stok değeri, en yakın SKT, kritik seviye uyarısı. Madde detayında partiler ve tüm hareketler (kim, ne zaman) görünür.
 - **Stok düzeltme:** Fire, imha, kırılma, sayım eksiği veya sayım fazlası.
 - **İptal:** Yanlış girilen majistral iptal edilirse düşülen miktarlar aynı partilere geri eklenir.
+- **Yetki ve PIN:** İlk eklenen personel yöneticidir. Fatura silme, majistral iptali, stok düzeltme, madde silme/pasife alma, ayarlar ve personel yönetimi yalnızca yöneticiye açıktır. Her personel isteğe bağlı 4-6 haneli PIN belirleyebilir (şifreli saklanır, 5 hatalı denemede 5 dk kilit).
+- **Yedek ve Excel:** Ayarlar → Yedek al ile tüm veriler tek dosyaya kaydedilir; Stok ekranındaki "Excel'e aktar" listeyi CSV olarak verir.
 - **Personel:** Bilgisayar eczane hesabıyla bir kez giriş yapar. Personel isimleri programın Ayarlar ekranından eklenir; program açılışta ve 15 dakika işlem yapılmadığında kimin çalıştığını sorar. Her kayıt seçilen kişinin adıyla tutulur.
 
 ---

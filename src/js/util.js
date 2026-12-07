@@ -133,3 +133,35 @@ function confirmDialog(html, { okLabel = 'Evet', cancelLabel = 'Vazgeç', danger
 function emptyRow(cols, text) {
   return `<tr><td colspan="${cols}" class="empty">${esc(text)}</td></tr>`;
 }
+
+// PIN sorma penceresi: girilen PIN'i ya da vazgeçilirse null döndürür
+function pinSor({ title = 'PIN', mesaj = 'PIN girin', okLabel = 'Tamam' } = {}) {
+  return new Promise(resolve => {
+    let sonuc = null;
+    const m = openModal({
+      title,
+      body: `<p>${esc(mesaj)}</p>
+        <input class="in pin-in" type="password" inputmode="numeric" maxlength="6" autocomplete="off" id="pin-girdi">`,
+      onClose: () => resolve(sonuc),
+      actions: [
+        { label: 'Vazgeç', cls: 'ghost' },
+        { label: okLabel, cls: 'primary', onClick: () => {
+          const v = $('#pin-girdi').value.trim();
+          if (!/^\d{4,6}$/.test(v)) throw new Error('PIN 4-6 haneli rakam olmalı');
+          sonuc = v;
+        } }
+      ]
+    });
+    $('#pin-girdi', m.el).addEventListener('keydown', e => {
+      if (e.key === 'Enter') $('.modal-foot .btn.primary', m.el).click();
+    });
+  });
+}
+
+function dosyaIndir(ad, icerik, tur) {
+  const url = URL.createObjectURL(new Blob([icerik], { type: tur }));
+  const a = document.createElement('a');
+  a.href = url; a.download = ad;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}

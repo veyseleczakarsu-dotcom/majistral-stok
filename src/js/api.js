@@ -4,6 +4,8 @@
 const CFG = window.APP_CONFIG || {};
 const CONFIG_OK = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && !CFG.SUPABASE_URL.includes('XXXX') && window.supabase);
 
+const PERSONEL_ALANLARI = 'id, ad, aktif, yonetici, pin_var, olusturma';
+
 const sb = CONFIG_OK
   ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } })
   : null;
@@ -13,6 +15,8 @@ function hataMesaji(error) {
   if (/Failed to fetch|NetworkError|fetch failed/i.test(m)) return 'Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edin.';
   if (/Invalid login credentials/i.test(m)) return 'E-posta veya şifre hatalı.';
   if (/JWT expired|invalid JWT/i.test(m)) return 'Oturum süresi doldu, lütfen yeniden giriş yapın.';
+  if (/faturalar_no_uniq/i.test(m)) return 'Bu tedarikçiden aynı numaralı bir fatura zaten girilmiş. Aynı faturayı iki kez girmemek için kontrol edin.';
+  if (/permission denied/i.test(m)) return 'Bu işlem için yetki yok.';
   if (/duplicate key/i.test(m) && /maddeler/i.test(m)) return 'Bu isimde bir madde zaten var.';
   if (/duplicate key/i.test(m) && /sablon/i.test(m)) return 'Bu isimde bir şablon zaten var.';
   if (/duplicate key/i.test(m) && /personel/i.test(m)) return 'Bu isimde bir personel zaten var.';
@@ -72,9 +76,26 @@ const API = {
   sablonSil: id => q(sb.from('sablonlar').delete().eq('id', id)),
 
   // --- Personel ---
-  personeller: () => q(sb.from('personel').select('*').eq('aktif', true).order('olusturma')),
-  personelEkle: ad => q(sb.from('personel').insert({ ad }).select().single()),
+  personeller: () => q(sb.from('personel').select(PERSONEL_ALANLARI).eq('aktif', true).order('olusturma')),
+  personelEkle: ad => q(sb.from('personel').insert({ ad }).select(PERSONEL_ALANLARI).single()),
   personelSil: id => q(sb.from('personel').update({ aktif: false }).eq('id', id)),
+  personelYonetici: (id, yonetici) => q(sb.from('personel').update({ yonetici }).eq('id', id)),
+  pinDogrula: (id, pin) => q(sb.rpc('personel_pin_dogrula', { p_id: id, p_pin: pin })),
+  async pinAyarla(hedef, yeni) {
+    const r = await q(sb.rpc('personel_pin_ayarla', { p_hedef: hedef, p_yeni: yeni || '', p_yetkili: Store.personelId, p_yetkili_pin: Store.pin }));
+    if (r === 'pin hatali') throw new Error('Yetkili PIN doğrulanamadı. Personeli değiştirip PIN\'inizle yeniden giriş yapın.');
+    return r;
+  },
+
+  // --- Yedek: tüm tabloları sayfa sayfa indirir ---
+  async tumunuOku(tablo, alanlar = '*') {
+    const sonuc = [];
+    for (let i = 0; ; i += 1000) {
+      const d = await q(sb.from(tablo).select(alanlar).range(i, i + 999));
+      sonuc.push(...d);
+      if (d.length < 1000) return sonuc;
+    }
+  },
 
   // --- Sürüm ---
   yayindakiSurum: async () => (await q(sb.from('uygulama_surum').select('surum').eq('id', 1).maybeSingle()))?.surum || null,
@@ -93,6 +114,9 @@ const API = {
 const Store = {
   user: null,
   personel: '',        // ekranda seçili çalışan
+  personelId: null,
+  yonetici: false,
+  pin: null,           // seçilen kişinin doğrulanmış PIN'i (yalnızca bellekte)
   personeller: [],
   maddeler: [],
   ayarlar: { kar_orani: '50', kdv_orani: '20', skt_uyari_gun: '90' },

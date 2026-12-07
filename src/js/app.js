@@ -40,6 +40,8 @@ const App = {
     $$('.nav-btn').forEach(b => { b.onclick = () => this.go(b.dataset.page); });
     Personel.baglan();
     $('#logout').onclick = async () => {
+      if (!Yetki.kontrol()) return;
+      if (!await confirmDialog('Bu bilgisayar eczane hesabından çıkacak; tekrar girmek için e-posta ve şifre gerekecek. Emin misiniz?', { okLabel: 'Çıkış yap', danger: true })) return;
       if (this.guard && !(await this.guard())) return;
       this.guard = null;
       await sb.auth.signOut();
@@ -54,7 +56,7 @@ const App = {
   showLogin() {
     $('#app-view').classList.add('hidden');
     $('#personel-kilit').classList.add('hidden');
-    Store.personel = '';
+    Personel.temizle();
     $('#login-view').classList.remove('hidden');
     $('#login-pass').value = '';
     const son = localStorage.getItem('son_eposta');
@@ -70,14 +72,23 @@ const App = {
     Store.tedarikcileriYukle();
     try { await Personel.yukle(); } catch (e) { toast(e.message, 'err'); }
     const devam = Guncelleme.devamBilgisi();
-    if (devam && Store.personeller.some(p => p.ad === devam.personel)) {
-      Personel.sec(devam.personel);
+    const dp = devam && Store.personeller.find(p => p.ad === devam.personel);
+    if (dp && !dp.pin_var) {
+      Personel.sec(dp);
       this.go(Pages[devam.sayfa] ? devam.sayfa : 'pano');
       toast(`Program güncellendi (sürüm ${Guncelleme.surum || ''})`);
+    } else if (dp) {
+      Personel.goster(`Program güncellendi (sürüm ${Guncelleme.surum || ''}). Devam etmek için PIN'inizle giriş yapın.`);
+      this.go(Pages[devam.sayfa] ? devam.sayfa : 'pano');
     } else {
       Personel.goster();
       this.go('pano');
     }
+  },
+
+  // Personel değişince yetkiye bağlı düğmeler güncellensin (yarım iş yoksa sayfayı yeniden çiz)
+  yenile() {
+    if (this.current && !(this.isDirty && this.isDirty())) this.go(this.current);
   },
 
   setActions(list) {
@@ -133,9 +144,16 @@ const Personel = {
     return Store.personeller;
   },
 
-  goster(mesaj) {
+  temizle() {
     Store.personel = '';
+    Store.personelId = null;
+    Store.yonetici = false;
+    Store.pin = null;
     $('#aktif-personel').textContent = '';
+  },
+
+  goster(mesaj) {
+    this.temizle();
     $('#personel-kilit').classList.remove('hidden');
     $('#pk-aciklama').textContent = mesaj || 'Kim çalışıyor? İşlemler seçtiğiniz kişinin adıyla kaydedilir.';
     this.ciz();
@@ -144,44 +162,58 @@ const Personel = {
 
   ciz() {
     const list = Store.personeller;
-    $('#pk-liste').innerHTML = list.map(p => `<button class="btn" data-ad="${esc(p.ad)}">${esc(p.ad)}</button>`).join('');
+    $('#pk-liste').innerHTML = list.map(p => `<button class="btn" data-id="${p.id}">${esc(p.ad)}${p.pin_var ? ' 🔒' : ''}</button>`).join('');
     $('#pk-ekle').classList.toggle('hidden', list.length > 0);
     if (!list.length) {
-      $('#pk-aciklama').textContent = 'Henüz personel tanımlı değil. İlk personeli ekleyin; diğerlerini sonra Ayarlar ekranından ekleyebilirsiniz.';
+      $('#pk-aciklama').textContent = 'Henüz personel tanımlı değil. Önce kendinizi ekleyin: ilk eklenen kişi yönetici olur. Diğer personeli sonra Ayarlar ekranından eklersiniz.';
       setTimeout(() => $('#pk-ad').focus(), 30);
     }
   },
 
-  sec(ad) {
-    Store.personel = ad;
-    $('#aktif-personel').textContent = ad;
+  // PIN'i varsa sorar; doğruysa seçer
+  async dene(p) {
+    let pin = null;
+    if (p.pin_var) {
+      pin = await pinSor({ title: p.ad, mesaj: `${p.ad} için PIN girin` });
+      if (pin === null) return false;
+      try {
+        if (!await API.pinDogrula(p.id, pin)) { toast('PIN hatalı', 'err'); return false; }
+      } catch (e) { toast(e.message, 'err'); return false; }
+    }
+    this.sec(p, pin);
+    return true;
+  },
+
+  sec(p, pin = null) {
+    Store.personel = p.ad;
+    Store.personelId = p.id;
+    Store.yonetici = !!p.yonetici;
+    Store.pin = pin;
+    $('#aktif-personel').textContent = p.ad + (p.yonetici ? ' (yönetici)' : '');
     $('#personel-kilit').classList.add('hidden');
     this.sonEtkinlik = Date.now();
+    App.yenile();
   },
 
   baglan() {
     $('#pk-liste').onclick = e => {
-      const b = e.target.closest('[data-ad]');
-      if (b) this.sec(b.dataset.ad);
+      const b = e.target.closest('[data-id]');
+      const p = b && Store.personeller.find(x => x.id === b.dataset.id);
+      if (p) this.dene(p);
     };
     const ekle = async () => {
       const ad = $('#pk-ad').value.trim();
       if (!ad) return toast('Personel adını yazın', 'err');
       try {
-        await API.personelEkle(ad);
+        const yeni = await API.personelEkle(ad);
         await this.yukle();
         $('#pk-ad').value = '';
-        this.sec(ad);
-        toast(`${ad} eklendi`);
+        this.sec(yeni);
+        toast(yeni.yonetici ? `${ad} yönetici olarak eklendi. Ayarlar'dan kendinize PIN belirlemeniz önerilir.` : `${ad} eklendi`);
       } catch (e) { toast(e.message, 'err'); }
     };
     $('#pk-ekle-btn').onclick = ekle;
     $('#pk-ad').onkeydown = e => { if (e.key === 'Enter') ekle(); };
-    $('#pk-cikis').onclick = async () => {
-      if (await confirmDialog('Bu bilgisayar eczane hesabından çıkacak; tekrar girmek için e-posta ve şifre gerekecek. Emin misiniz?', { okLabel: 'Çıkış yap', danger: true })) {
-        await sb.auth.signOut();
-      }
-    };
     $('#personel-degistir').onclick = async () => {
       try { await this.yukle(); } catch { /* listede eskisi kalır */ }
       this.goster();
@@ -194,6 +226,20 @@ const Personel = {
       }
     }, 30 * 1000);
   }
+};
+
+/* Yönetici yetkisi gerektiren işlemler (fatura silme, majistral iptali, stok düzeltme,
+   madde silme/pasife alma, ayarlar ve personel yönetimi) */
+const Yetki = {
+  yonetici: () => !!Store.yonetici,
+  mesaj: 'Bu işlem için yönetici yetkisi gerekir. Yönetici olan personelle giriş yapın.',
+  kontrol() {
+    if (this.yonetici()) return true;
+    toast(this.mesaj, 'err');
+    return false;
+  },
+  // Yönetici değilse butonu pasif yapan öznitelik
+  attr() { return this.yonetici() ? '' : `disabled title="${esc(this.mesaj)}"`; }
 };
 
 /* Arka plan güncellemesi: indirilen sürüm, ekran boştayken sessizce yüklenir. */

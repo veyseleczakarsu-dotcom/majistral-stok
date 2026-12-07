@@ -37,7 +37,7 @@ jobs:
               -H "Content-Type: application/json" \
               -d "{\"p_surum\":\"$SURUM\"}")
             echo "$CEVAP"
-            case "$CEVAP" in *" 200") exit 0;; esac
+            case "$CEVAP" in *guncellendi*|*"degisiklik yok"*) exit 0;; esac
             sleep 10
           done
           exit 1

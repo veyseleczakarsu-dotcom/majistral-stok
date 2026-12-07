@@ -98,7 +98,7 @@ const MajistralDetay = {
         b.className = 'btn ' + cls; b.textContent = label; b.onclick = fn; foot.appendChild(b);
       };
       btn('Tekrar hazırla', '', () => { modal.close(); App.go('majistral', { kopya: x }); });
-      if (x.durum === 'aktif') {
+      if (x.durum === 'aktif' && Yetki.yonetici()) {
         btn('Majistrali iptal et', 'danger', async () => {
           if (!await confirmDialog('Majistral iptal edilecek ve kullanılan maddeler stoğa geri eklenecek. Emin misiniz?', { okLabel: 'İptal et', danger: true })) return;
           try {

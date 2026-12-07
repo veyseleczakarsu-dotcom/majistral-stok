@@ -66,10 +66,11 @@ const FaturaDetay = {
               <td class="num">${fmtNum(p.miktar)} ${esc(p.maddeler.birim)}</td><td class="num">${fmtNum(p.kalan)}</td>
               <td class="num">${fmtTLd(p.birim_maliyet)}</td><td class="num">${fmtTL(p.satir_tutari)}</td></tr>`).join('')}
           </tbody></table></div>
-        ${kullanilmis ? '<p class="hint">Bu faturadaki ürünlerden kullanıldığı için fatura silinemez.</p>' : ''}`;
+        ${kullanilmis ? '<p class="hint">Bu faturadaki ürünlerden kullanıldığı için fatura silinemez.</p>'
+          : !Yetki.yonetici() ? '<p class="hint">Faturayı yalnızca yönetici silebilir.</p>' : ''}`;
 
       const foot = $('.modal-foot', modal.el);
-      if (!kullanilmis) {
+      if (!kullanilmis && Yetki.yonetici()) {
         const b = document.createElement('button');
         b.className = 'btn danger';
         b.textContent = 'Faturayı sil';

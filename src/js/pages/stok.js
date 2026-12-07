@@ -7,7 +7,11 @@ const HAREKET_TUR = { giris: 'Fatura girişi', majistral: 'Majistral', majistral
 Pages.stok = {
   title: 'Stok',
   async render(el) {
-    App.setActions([{ label: '+ Yeni madde', cls: 'primary', onClick: () => MaddeForm.ac(null, () => App.go('stok')) }]);
+    let gorunen = [];
+    App.setActions([
+      { label: 'Excel\'e aktar', onClick: () => stokCsv(gorunen) },
+      { label: '+ Yeni madde', cls: 'primary', onClick: () => MaddeForm.ac(null, () => App.go('stok')) }
+    ]);
     await Store.maddeleriYukle();
     const gun = Store.sktUyariGun;
 
@@ -50,6 +54,7 @@ Pages.stok = {
           default: return true;
         }
       });
+      gorunen = list;
       const deger = list.reduce((s, m) => s + Number(m.stok_degeri || 0), 0);
       $('#s-ozet', el).textContent = `${list.length} madde · Stok değeri ${fmtTL(deger)}`;
       $('#s-body', el).innerHTML = list.length ? list.map(m => {
@@ -148,9 +153,9 @@ const StokDetay = {
         </div>
         <div class="actions" style="margin-bottom:16px">
           <button class="btn" data-a="duzenle">Düzenle</button>
-          <button class="btn" data-a="duzelt">Stok düzelt (fire / imha / sayım)</button>
-          <button class="btn ${m.aktif ? 'danger' : ''}" data-a="aktif">${m.aktif ? 'Pasife al' : 'Aktifleştir'}</button>
-          ${!partiler.length ? '<button class="btn danger" data-a="sil">Sil</button>' : ''}
+          <button class="btn" data-a="duzelt" ${Yetki.attr()}>Stok düzelt (fire / imha / sayım)</button>
+          <button class="btn ${m.aktif ? 'danger' : ''}" data-a="aktif" ${Yetki.attr()}>${m.aktif ? 'Pasife al' : 'Aktifleştir'}</button>
+          ${!partiler.length ? `<button class="btn danger" data-a="sil" ${Yetki.attr()}>Sil</button>` : ''}
         </div>
         <h3>Partiler</h3>
         <div class="tbl-wrap"><table class="tbl">
@@ -181,6 +186,7 @@ const StokDetay = {
       modal.body.onclick = async e => {
         const a = e.target.closest('[data-a]')?.dataset.a;
         if (!a) return;
+        if (a !== 'duzenle' && !Yetki.kontrol()) return;
         try {
           if (a === 'duzenle') MaddeForm.ac(m, () => { degisti = true; yenile(); });
           if (a === 'duzelt') StokDuzelt.ac(m, partiler, () => { degisti = true; yenile(); });
@@ -253,3 +259,17 @@ const StokDuzelt = {
     };
   }
 };
+
+/* Görünen stok listesini Excel'in açtığı CSV olarak indir (Türkçe Excel: ; ayraç, virgüllü sayı) */
+function stokCsv(list) {
+  if (!list.length) return toast('Aktarılacak madde yok', 'err');
+  const sayi = (n, d = 3) => numIn(Number(n) || 0, d);
+  const hucre = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const satirlar = [
+    ['Madde', 'Birim', 'Stok', 'Kullanılabilir (SKT geçerli)', 'SKT geçmiş', 'Son alış birim maliyeti (TL)', 'Stok değeri (TL)', 'En yakın SKT', 'Kritik seviye', 'Durum'],
+    ...list.map(m => [m.ad, m.birim, sayi(m.stok), sayi(m.gecerli_stok), sayi(m.skt_gecmis_stok), sayi(m.son_alis_fiyati, 4),
+      sayi(m.stok_degeri, 2), m.en_yakin_skt ? fmtDate(m.en_yakin_skt) : '', sayi(m.kritik_stok),
+      !m.aktif ? 'Pasif' : Number(m.stok) <= 0 ? 'Stokta yok' : m.kritik ? 'Kritik' : 'Var'])
+  ];
+  dosyaIndir(`stok-${todayStr()}.csv`, '\ufeff' + satirlar.map(r => r.map(hucre).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+}

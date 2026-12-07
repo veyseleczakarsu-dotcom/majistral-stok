@@ -31,7 +31,7 @@ Pages.sablonlar = {
           <td style="white-space:nowrap;text-align:right">
             <button class="btn sm primary" data-a="yap">Majistral yap</button>
             <button class="btn sm" data-a="duzenle">Düzenle</button>
-            <button class="btn sm danger" data-a="sil">Sil</button></td></tr>`).join('')
+            <button class="btn sm danger" data-a="sil" ${Yetki.attr()}>Sil</button></td></tr>`).join('')
         : emptyRow(5, list.length ? 'Uyan şablon yok' : 'Henüz şablon yok. "Yeni şablon" ile ya da Majistral Hazırla ekranından kaydedebilirsiniz.');
     };
     $('#t-ara', el).oninput = ciz;
@@ -42,7 +42,7 @@ Pages.sablonlar = {
       const s = list.find(x => x.id === id);
       if (a === 'yap') App.go('majistral', { sablonId: id });
       if (a === 'duzenle') SablonForm.ac(s, () => App.go('sablonlar'));
-      if (a === 'sil' && await confirmDialog(`<b>${esc(s.ad)}</b> şablonu silinsin mi? (Geçmiş majistraller etkilenmez.)`, { okLabel: 'Sil', danger: true })) {
+      if (a === 'sil' && Yetki.kontrol() && await confirmDialog(`<b>${esc(s.ad)}</b> şablonu silinsin mi? (Geçmiş majistraller etkilenmez.)`, { okLabel: 'Sil', danger: true })) {
         try { await API.sablonSil(id); toast('Şablon silindi'); App.go('sablonlar'); } catch (err) { toast(err.message, 'err'); }
       }
     };
