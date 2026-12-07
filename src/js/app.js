@@ -87,7 +87,7 @@ const App = {
 
   // Personel değişince yetkiye bağlı düğmeler güncellensin (yarım iş yoksa sayfayı yeniden çiz)
   yenile() {
-    if (this.current && !(this.isDirty && this.isDirty())) this.go(this.current);
+    if (this.current && !(this.isDirty && this.isDirty())) this.go(this.current, this.currentParams);
   },
 
   setActions(list) {
@@ -109,6 +109,7 @@ const App = {
     const p = Pages[page];
     if (!p) return;
     this.current = page;
+    this.currentParams = params;
     const token = ++this._token;
 
     $$('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.page === (p.nav || page)));

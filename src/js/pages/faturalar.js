@@ -48,12 +48,19 @@ const FaturaDetay = {
   async ac(id, onChanged) {
     const modal = openModal({ title: 'Fatura', body: '<div class="loading">Yükleniyor…</div>', wide: true });
     try {
-      const f = await API.fatura(id);
+      const [f, duzeltmeler, sonraki] = await Promise.all([API.fatura(id), API.faturaDuzeltmeleri(id), API.faturaSonraki(id)]);
       const kullanilmis = f.partiler.some(p => Number(p.kalan) !== Number(p.miktar));
       const iptal = f.durum === 'iptal';
+      const ALAN = { fiyat: 'Ambalaj fiyatı', iskonto: 'İskonto %', kdv: 'KDV %', parti_no: 'Parti no', skt: 'SKT', birim_maliyet: 'Birim maliyet',
+        tedarikci: 'Tedarikçi', fatura_no: 'Fatura no', tarih: 'Tarih', aciklama: 'Açıklama' };
+      const degisiklik = d => d.tur === 'tam' ? 'Fatura yeniden girildi (önceki fatura iptal edildi)'
+        : Object.keys(d.yeni || {}).filter(k => JSON.stringify(d.eski?.[k] ?? null) !== JSON.stringify(d.yeni[k] ?? null) && k !== 'birim_maliyet')
+          .map(k => `${ALAN[k] || k}: ${esc(d.eski?.[k] ?? '–')} → ${esc(d.yeni[k] ?? '–')}`).join(' · ');
       $('.modal-head h2', modal.el).textContent = `${f.tedarikci}${f.fatura_no ? ' · ' + f.fatura_no : ''}`;
       modal.body.innerHTML = `
-        ${iptal ? `<p class="txt-err">Bu fatura ${fmtDateTime(f.iptal_tarihi)} tarihinde ${esc(f.iptal_eden || '')} tarafından iptal edildi${f.iptal_nedeni ? ': ' + esc(f.iptal_nedeni) : ''}. Stoğa eklenen miktarlar geri alındı.</p>` : ''}
+        ${iptal ? `<p class="txt-err">Bu fatura ${fmtDateTime(f.iptal_tarihi)} tarihinde ${esc(f.iptal_eden || '')} tarafından iptal edildi${f.iptal_nedeni ? ': ' + esc(f.iptal_nedeni) : ''}. Stoğa eklenen miktarlar geri alındı.
+          ${sonraki ? '<button class="btn sm" data-ac="' + sonraki + '">Düzeltilmiş faturayı aç</button>' : ''}</p>` : ''}
+        ${f.onceki_fatura_id ? `<p class="hint">Bu fatura, önceki bir faturanın düzeltilmiş halidir. <button class="btn sm" data-ac="${f.onceki_fatura_id}">Önceki (iptal edilen) faturayı aç</button></p>` : ''}
         <div class="info-grid">
           <div><div class="lbl">Tarih</div><div class="val">${fmtDate(f.tarih)}</div></div>
           <div><div class="lbl">Toplam (KDV dahil)</div><div class="val">${fmtTL(f.toplam_tutar)}</div></div>
@@ -72,10 +79,27 @@ const FaturaDetay = {
               <td class="num">${fmtNum(p.miktar)} ${esc(p.maddeler.birim)}</td><td class="num">${fmtNum(p.kalan)}</td>
               <td class="num">${fmtTLd(p.birim_maliyet)}</td><td class="num">${fmtTL(p.satir_tutari)}</td></tr>`).join('')}
           </tbody></table></div>
-        ${iptal ? '' : kullanilmis ? '<p class="hint">Bu faturadaki ürünlerden kullanıldığı için fatura iptal edilemez. Gerekirse Stok ekranından "Tedarikçiye iade" işlemi yapın.</p>'
-          : !Yetki.yonetici() ? '<p class="hint">Faturayı yalnızca yönetici iptal edebilir.</p>' : ''}`;
+        ${duzeltmeler.length ? `<h3 style="margin-top:14px">Düzeltme geçmişi</h3>
+          <table class="tbl"><thead><tr><th>Tarih</th><th>Yapan</th><th>Neden</th><th>Değişiklik</th></tr></thead><tbody>
+          ${duzeltmeler.map(d => `<tr><td>${fmtDateTime(d.tarih)}</td><td class="small">${esc(d.kullanici || '')}</td><td>${esc(d.neden)}</td>
+            <td class="small">${d.parti_id ? '<b>' + esc(f.partiler.find(p => p.id === d.parti_id)?.maddeler.ad || '') + '</b>: ' : ''}${degisiklik(d)}</td></tr>`).join('')}
+          </tbody></table>` : ''}
+        ${iptal ? '' : kullanilmis ? '<p class="hint">Bu faturadaki ürünlerden kullanıldığı için fatura iptal edilemez; <b>Düzelt</b> ile yalnızca fiyat, iskonto, KDV, parti no, SKT ve başlık bilgileri düzeltilebilir.</p>'
+          : !Yetki.yonetici() ? '<p class="hint">Faturayı yalnızca yönetici düzeltebilir veya iptal edebilir.</p>' : ''}`;
+
+      modal.body.onclick = e => {
+        const ac = e.target.closest('[data-ac]')?.dataset.ac;
+        if (ac) { modal.close(); FaturaDetay.ac(ac, onChanged); }
+      };
 
       const foot = $('.modal-foot', modal.el);
+      if (!iptal && Yetki.yonetici()) {
+        const d = document.createElement('button');
+        d.className = 'btn primary';
+        d.textContent = kullanilmis ? 'Düzelt (fiyat / SKT)' : 'Düzelt';
+        d.onclick = () => { modal.close(); App.go('faturaYeni', { duzelt: f }); };
+        foot.appendChild(d);
+      }
       if (!iptal && !kullanilmis && Yetki.yonetici()) {
         const b = document.createElement('button');
         b.className = 'btn danger';
@@ -117,10 +141,15 @@ function faturaSatir({ adet, mf, icerik, fiyat, isk, kdv }) {
 Pages.faturaYeni = {
   title: 'Yeni Alış Faturası',
   nav: 'faturalar',
-  async render(el) {
+  async render(el, params = {}) {
     await Store.maddeleriYukle();
     Store.tedarikcileriYukle();
     const kdvVars = parseNum(Store.ayarlar.kdv_orani);
+    // Düzeltme modu: d = düzeltilen fatura. Ürünler kullanıldıysa yalnızca fiyat/SKT/başlık düzeltilir.
+    const d = params.duzelt || null;
+    const kisitli = !!(d && d.partiler.some(p => Number(p.kalan) !== Number(p.miktar)));
+    if (d && !Yetki.kontrol()) return App.go('faturalar');
+    if (d) $('#page-title').textContent = kisitli ? 'Fatura Düzelt (fiyat / SKT)' : 'Fatura Düzelt';
     const islemId = yeniIslemId();   // aynı fatura tekrar gönderilirse sunucu ikinci kez kaydetmez
     let kirli = false;
     App.isDirty = () => kirli;
@@ -134,6 +163,10 @@ Pages.faturaYeni = {
           <label>Fatura tarihi *<input class="in" type="date" id="fy-tarih" value="${todayStr()}" max="${todayStr()}"></label>
           <label>Açıklama<input class="in" id="fy-aciklama"></label>
         </div>
+        ${d ? `<div class="uyari">${kisitli
+          ? '<b>Bu faturadaki ürünlerden kullanıldı.</b> Madde ve miktarlar değiştirilemez; fiyat, iskonto, KDV, parti no, SKT ve başlık bilgileri düzeltilebilir. Daha önce hazırlanmış majistrallerin maliyeti değişmez, yeni fiyat bundan sonrakilere uygulanır.'
+          : 'Fatura tamamen düzeltilebilir (madde, miktar, fiyat, satır ekleme/silme). Kaydedince eski fatura "düzeltildi" olarak iptal edilir ve bu hali yeni fatura olarak girilir.'}</div>
+          <label>Düzeltme nedeni *<input class="in" id="fy-neden" placeholder="Örn. Adet yanlış girilmiş / fiyat hatalı"></label>` : ''}
       </div>
       <div class="card">
         <h3>Kalemler</h3>
@@ -153,7 +186,7 @@ Pages.faturaYeni = {
         <div id="fy-toplam" class="muted"></div>
         <div class="actions">
           <button class="btn ghost" id="fy-iptal">Vazgeç</button>
-          <button class="btn primary" id="fy-kaydet">Faturayı kaydet ve stoğa ekle</button>
+          <button class="btn primary" id="fy-kaydet">${d ? 'Düzeltmeyi kaydet' : 'Faturayı kaydet ve stoğa ekle'}</button>
         </div>
       </div>`;
 
@@ -198,7 +231,7 @@ Pages.faturaYeni = {
       };
       const birim = r.madde ? r.madde.birim : r.yeniBirim;
       if (!s.skt && birim !== 'adet') throw new Error(`${ad}: SKT girin (adet birimli malzemeler hariç zorunlu)`);
-      if (r.madde && !r.madde.aktif) throw new Error(`${ad}: madde pasif durumda`);
+      if (!kisitli && r.madde && !r.madde.aktif) throw new Error(`${ad}: madde pasif durumda`);
       return s;
     };
 
@@ -242,7 +275,28 @@ Pages.faturaYeni = {
     $$('.card input', el).forEach(i => i.addEventListener('input', () => { kirli = true; }));
     $('#fy-ekle', el).onclick = () => { $('[data-f=ad]', satirEkle()).focus(); };
     $('#fy-iptal', el).onclick = () => App.go('faturalar');
-    satirEkle(); satirEkle(); satirEkle();
+    if (d) {
+      // Formu düzeltilen faturayla doldur
+      $('#fy-ted', el).value = d.tedarikci;
+      $('#fy-no', el).value = d.fatura_no || '';
+      $('#fy-tarih', el).value = d.tarih;
+      $('#fy-aciklama', el).value = d.aciklama || '';
+      [...d.partiler].sort((a, b) => String(a.olusturma).localeCompare(String(b.olusturma)) || String(a.id).localeCompare(String(b.id))).forEach(p => {
+        const tr = satirEkle();
+        tr.dataset.parti = p.id;
+        const set = (f, v) => { $(`[data-f=${f}]`, tr).value = v ?? ''; };
+        set('ad', p.maddeler.ad); set('adet', numIn(p.ambalaj_adedi)); set('mf', numIn(p.mf_adedi || 0));
+        set('icerik', numIn(p.ambalaj_icerik)); set('fiyat', numIn(p.ambalaj_fiyat, 4)); set('isk', numIn(p.iskonto_orani, 2));
+        set('kdv', numIn(p.kdv_orani, 2)); set('parti', p.parti_no || ''); set('skt', p.skt || '');
+        if (kisitli) {
+          ['ad', 'adet', 'mf', 'icerik'].forEach(f => { $(`[data-f=${f}]`, tr).disabled = true; });
+          $('[data-del]', tr).classList.add('hidden');
+        }
+      });
+      if (kisitli) $('#fy-ekle', el).classList.add('hidden');
+    } else {
+      satirEkle(); satirEkle(); satirEkle();
+    }
     hesapla();
 
     let kaydediliyor = false;
@@ -259,6 +313,8 @@ Pages.faturaYeni = {
         if (tarih > todayStr()) throw new Error('Fatura tarihi ileri bir tarih olamaz');
         const rows = $$('tr', tbody).map(ham).filter(r => r.ad);
         if (!rows.length) throw new Error('En az bir kalem girin');
+        const neden = d ? $('#fy-neden', el).value.trim() : '';
+        if (d && !neden) throw new Error('Düzeltme nedenini yazın');
         const kalemler = rows.map((r, i) => ({ r, s: dogrula(r, i + 1) }));
 
         // Aynı yeni madde farklı birimlerle yazılmasın
@@ -274,29 +330,48 @@ Pages.faturaYeni = {
 
         const yeniler = [...yeniBirimler.values()];
         const bedelsiz = kalemler.filter(k => k.s.fiyat === 0).map(k => k.r.ad);
-        const mesaj = `<b>${esc(tedarikci)}</b> faturası (${rows.length} kalem) kaydedilecek ve stoğa eklenecek.` +
+        const mesaj = (d ? (kisitli
+            ? `<b>${esc(tedarikci)}</b> faturasının fiyat / SKT / başlık bilgileri düzeltilecek. Stok miktarları değişmez.`
+            : `Eski fatura "düzeltildi" olarak iptal edilecek ve <b>${esc(tedarikci)}</b> faturası bu haliyle (${rows.length} kalem) yeniden girilecek.`)
+          : `<b>${esc(tedarikci)}</b> faturası (${rows.length} kalem) kaydedilecek ve stoğa eklenecek.`) +
           (yeniler.length ? `<br><br>Şu maddeler yeni olarak oluşturulacak:<br>${yeniler.map(y => `• ${esc(y.ad)} (${esc(y.birim)})`).join('<br>')}` : '') +
           (bedelsiz.length ? `<br><br><span class="txt-err">Fiyatı 0 olan satırlar bedelsiz kabul edilecek ve son alış fiyatını değiştirmeyecek: ${bedelsiz.map(esc).join(', ')}. Mal fazlası ise satırdaki MF alanını kullanmanız önerilir.</span>` : '');
         if (!await confirmDialog(mesaj, { okLabel: 'Kaydet' })) return;
 
-        await API.faturaKaydet({
-          islem_id: islemId,
-          tedarikci, tarih,
-          fatura_no: $('#fy-no', el).value.trim(),
-          aciklama: $('#fy-aciklama', el).value.trim(),
-          kalemler: kalemler.map(({ r, s }) => ({
-            ...(r.madde ? { madde_id: r.madde.id } : { yeni_ad: r.ad, yeni_birim: r.yeniBirim }),
-            ambalaj_adedi: s.adet, mf_adedi: s.mf, ambalaj_icerik: s.icerik, ambalaj_fiyat: s.fiyat,
-            iskonto_orani: s.isk, kdv_orani: s.kdv,
-            parti_no: s.parti, skt: s.skt || null
-          }))
-        });
+        const baslik = { tedarikci, tarih, fatura_no: $('#fy-no', el).value.trim(), aciklama: $('#fy-aciklama', el).value.trim() };
+        if (kisitli) {
+          await API.faturaBilgiDuzelt({
+            ...baslik, fatura_id: d.id, neden,
+            kalemler: kalemler.map(({ r, s }) => ({
+              parti_id: r.tr.dataset.parti, ambalaj_fiyat: s.fiyat, iskonto_orani: s.isk, kdv_orani: s.kdv,
+              parti_no: s.parti, skt: s.skt || null
+            }))
+          });
+        } else {
+          const veri = {
+            ...baslik, islem_id: islemId,
+            kalemler: kalemler.map(({ r, s }) => ({
+              ...(r.madde ? { madde_id: r.madde.id } : { yeni_ad: r.ad, yeni_birim: r.yeniBirim }),
+              ambalaj_adedi: s.adet, mf_adedi: s.mf, ambalaj_icerik: s.icerik, ambalaj_fiyat: s.fiyat,
+              iskonto_orani: s.isk, kdv_orani: s.kdv,
+              parti_no: s.parti, skt: s.skt || null
+            }))
+          };
+          if (d) await API.faturaDuzelt({ ...veri, eski_id: d.id, neden });
+          else await API.faturaKaydet(veri);
+        }
         kirli = false;
-        toast('Fatura kaydedildi, stoklar güncellendi');
+        toast(d ? 'Fatura düzeltildi' : 'Fatura kaydedildi, stoklar güncellendi');
         Store.tedarikcileriYukle();
         App.go('faturalar');
       } catch (err) {
         toast(err.message, 'err');
+        if (err.kod === 'KULLANILMIS') {
+          // Bu arada ürünlerden kullanılmış: fatura yalnızca fiyat/SKT düzeltmesine açık
+          kirli = false;
+          toast('Faturayı yeniden açıp "Düzelt (fiyat / SKT)" ile devam edin.');
+          App.go('faturalar');
+        }
       } finally {
         kaydediliyor = false;
         btn.disabled = false;

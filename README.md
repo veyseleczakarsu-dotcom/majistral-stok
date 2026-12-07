@@ -10,7 +10,7 @@ Eczane için majistral hammadde stok ve maliyet programı (Electron + Supabase).
 - **Stok düzeltme:** Fire, imha, kırılma, sayım eksiği veya sayım fazlası.
 - **İptal:** Yanlış girilen majistral iptal edilirse düşülen miktarlar aynı partilere geri eklenir.
 - **Sunucu tarafı yetki (1.1.0):** Personel PIN ile seçilince sunucu bir oturum anahtarı verir; tüm kayıtlar bu anahtarla yapılır. İşlemi yapan kişi ve yönetici yetkisi sunucuda doğrulanır, tablolara doğrudan yazma kapalıdır.
-- **Fatura iptali:** Faturalar silinmez; kullanılmamışsa yönetici iptal eder, stok ters hareketle geri alınır, geçmiş kalır.
+- **Fatura iptali ve düzeltme:** Faturalar silinmez; kullanılmamışsa yönetici iptal eder ya da **Düzelt** ile tamamen düzeltir (eski fatura "düzeltildi" olarak iptal edilir, yenisi bağlanır). Ürünleri kullanılmış faturada yalnızca fiyat, iskonto, KDV, parti no, SKT ve başlık düzeltilir. Tüm düzeltmeler eski/yeni değerleriyle kayıtlıdır.
 - **Majistral iptali:** "Kayıt hatası" (malzeme stoğa döner) ya da "Hazırlandı ama verilmedi" (dönmez) seçilir.
 - **Stok işlemleri:** Fire, imha, tedarikçiye iade ve sayım (sayılan miktar girilir, fark otomatik işlenir) ayrı kaydedilir. Faturada mal fazlası (MF) alanı vardır.
 - **Yetki ve PIN:** İlk eklenen personel yöneticidir. Fatura silme, majistral iptali, stok düzeltme, madde silme/pasife alma, ayarlar ve personel yönetimi yalnızca yöneticiye açıktır. Her personel isteğe bağlı 4-6 haneli PIN belirleyebilir (şifreli saklanır, 5 hatalı denemede 5 dk kilit).

@@ -28,7 +28,7 @@ function hataMesaji(error) {
   if (/duplicate key/i.test(m)) return 'Bu kayıt zaten var.';
   if (/foreign key/i.test(m)) return 'Bu kayıt başka kayıtlarda kullanıldığı için silinemez. Bunun yerine pasife alabilirsiniz.';
   if (/invalid input syntax for type numeric/i.test(m)) return 'Sayı alanlarından biri geçersiz.';
-  return m.replace(/^MALIYET_DEGISTI:\s*/, '');
+  return m.replace(/^(MALIYET_DEGISTI|KULLANILMIS):\s*/, '');
 }
 
 async function q(promise) {
@@ -36,6 +36,7 @@ async function q(promise) {
   if (error) {
     const e = new Error(hataMesaji(error));
     if (/MALIYET_DEGISTI/.test(error.message || '')) e.kod = 'MALIYET';
+    if (/KULLANILMIS/.test(error.message || '')) e.kod = 'KULLANILMIS';
     if (OTURUM_BITTI.test(error.message || '')) {
       e.kod = 'OTURUM';
       setTimeout(() => Personel.goster('Personel oturumunuzun süresi doldu. Devam etmek için yeniden seçin.'), 0);
@@ -82,6 +83,10 @@ const API = {
   fatura: id => q(sb.from('faturalar').select('*, partiler!partiler_fatura_id_fkey(*, maddeler!partiler_madde_id_fkey(ad, birim))').eq('id', id).single()),
   faturaKaydet: p => rpc('fatura_kaydet', { p: { ...p, oturum: ot() } }),
   faturaIptal: (id, neden) => rpc('fatura_iptal', { p_id: id, p_neden: neden, p_oturum: ot() }),
+  faturaDuzelt: p => rpc('fatura_duzelt', { p: { ...p, oturum: ot() } }),
+  faturaBilgiDuzelt: p => rpc('fatura_bilgi_duzelt', { p: { ...p, oturum: ot() } }),
+  faturaSonraki: async id => (await q(sb.from('faturalar').select('id').eq('onceki_fatura_id', id).limit(1)))[0]?.id || null,
+  faturaDuzeltmeleri: id => q(sb.from('fatura_duzeltmeleri').select('*').eq('fatura_id', id).order('tarih').order('id')),
   async tedarikciler() {
     const d = await hepsi(() => sb.from('faturalar').select('tedarikci').order('tedarikci').order('id'));
     return [...new Set(d.map(x => x.tedarikci))];
