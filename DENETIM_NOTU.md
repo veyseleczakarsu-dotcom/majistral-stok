@@ -7,7 +7,11 @@ Bir eczanenin **majistral (eczanede hazırlanan ilaç) hammadde stok ve maliyet*
 - Alış faturası girilir; her kalem parti no + SKT ile stoğa **parti** olarak eklenir. Birim maliyet = iskontolu + KDV dahil satır tutarı / toplam miktar.
 - Majistral hazırlanırken kullanılan maddeler girilir; maliyet her maddenin **son alış fiyatından** hesaplanır; stok **SKT'si en yakın partiden** başlayarak (FEFO) düşülür. SKT'si geçmiş partiler majistralde kullanılmaz.
 - Majistral iptal edilirse düşülen miktarlar aynı partilere geri eklenir.
-- Şablonlar, stok düzeltme (fire/imha/sayım), kritik stok ve SKT uyarıları, yedek (JSON) ve CSV dışa aktarma vardır.
+- Şablonlar, stok düzeltme (fire/imha/iade/sayım), kritik stok ve SKT uyarıları, yedek (JSON) ve CSV dışa aktarma vardır.
+- **Fatura düzeltme (1.2.0):** Yanlış girilen fatura iki yolla düzeltilir (yalnız yönetici, gerekçe zorunlu):
+  - *Tam düzeltme* — faturadaki partilerden hiç kullanılmadıysa: eski fatura iptal edilir (stok geri alınır), düzeltilmiş hali yeni fatura olarak kaydedilir (`onceki_fatura_id` ile bağlı). Tek işlemde, `fatura_duzelt()`.
+  - *Fiyat / SKT düzeltme* — partilerden kullanılmışsa: madde ve miktar değişmez; yalnızca fiyat, iskonto, KDV, parti no, SKT ve fatura başlığı düzeltilir, birim maliyetler yeniden hesaplanır (`fatura_bilgi_duzelt()`). Geçmiş majistral maliyetleri değişmez.
+  - Her düzeltme `fatura_duzeltmeleri` tablosuna eski/yeni değerlerle yazılır ve fatura detayında gösterilir.
 
 ## Mimari
 - **Masaüstü:** Electron 33 (`main.js`, `preload.js`), arayüz düz HTML/CSS/JS (`src/`), çerçeve yok.
@@ -37,8 +41,13 @@ Bir eczanenin **majistral (eczanede hazırlanan ilaç) hammadde stok ve maliyet*
 4. Kod imzalama sertifikası yoktur (Windows "bilinmeyen yayıncı" uyarısı).
 5. Supabase ücretsiz plan: otomatik yedek yok → programdaki "Yedek al" kullanılır.
 
+## Önceki denetim
+Bu programın önceki sürümü bir kez denetlendi (K1–K4, Y1–Y10, O1–O9, D1–D3 bulguları). Hepsi 1.1.0'da giderildi; yalnızca şunlar bilerek bırakıldı: hasta adlarının tutulması (yedek yalnız yöneticide, uyarılı) ve kod imzalama (ücretli sertifika). Bu turda **özellikle yeni eklenen fatura düzeltme** ile **önceki düzeltmelerin doğru yapılıp yapılmadığı** kontrol edilsin; önceki bulguları tekrar etmeyin, ancak hâlâ geçerliyse "düzeltilmemiş" diye belirtin.
+
+Sürüm geçmişi: 1.1.0 sunucu tarafı yetki ve oturum · 1.2.0 fatura düzeltme · 1.2.1 yayın adımında kurulum dosyası adı düzeltmesi (otomatik güncelleme 404 veriyordu; artık `latest.yml` içindeki her dosya adı yayından önce doğrulanıyor).
+
 ## Özellikle bakılmasını istediğimiz noktalar
-- `supabase/*.sql`: yetki/RLS boşlukları, SECURITY DEFINER fonksiyonlarında yetki aşımı veya SQL enjeksiyonu, eşzamanlılık (iki bilgisayar aynı anda aynı partiden düşerse), stok/maliyet hesabında yanlışlık, `majistral_iptal` ve `fatura_sil` tutarlılığı.
+- `supabase/*.sql`: yetki/RLS boşlukları, SECURITY DEFINER fonksiyonlarında yetki aşımı veya SQL enjeksiyonu, eşzamanlılık (iki bilgisayar aynı anda aynı partiden düşerse; fatura düzeltilirken aynı anda majistral yapılırsa), stok/maliyet hesabında yanlışlık, `majistral_iptal`, `fatura_iptal`, **`fatura_duzelt` ve `fatura_bilgi_duzelt`** tutarlılığı (`guncelleme_006_fatura_duzeltme.sql`).
 - `src/js/*.js`: XSS (innerHTML kullanımları `esc()` ile mi?), sayı okuma (`parseNum`, Türkçe virgül), yuvarlama farkları, hata yönetimi.
 - `main.js` / `preload.js`: Electron güvenlik ayarları, otomatik güncelleme akışı, `install-update` IPC'nin kötüye kullanılabilirliği.
 - `.github/workflows/release.yml`: tedarik zinciri / yetki riskleri.
