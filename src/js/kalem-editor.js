@@ -37,7 +37,8 @@ function KalemEditor({ rows = [], onChange = () => {}, stokKontrol = true } = {}
   function readRows() {
     return $$('tr', tbody).map(tr => {
       const ad = $('[data-f=ad]', tr).value;
-      return { tr, ad, madde: Store.maddeBul(ad), miktar: parseNum($('[data-f=miktar]', tr).value) };
+      const ham = $('[data-f=miktar]', tr).value;
+      return { tr, ad, madde: Store.maddeBul(ad), miktar: parseNum(ham), belirsiz: sayiBelirsiz(ham), ham };
     });
   }
 
@@ -46,7 +47,7 @@ function KalemEditor({ rows = [], onChange = () => {}, stokKontrol = true } = {}
     const hatalar = [];
     const kullanilan = {}; // aynı madde birden fazla satırdaysa toplamını kontrol et
 
-    readRows().forEach(({ tr, ad, madde, miktar }) => {
+    readRows().forEach(({ tr, ad, madde, miktar, belirsiz, ham }) => {
       const set = (c, h) => { const x = $(`[data-c=${c}]`, tr); if (x) x.innerHTML = h; };
       tr.classList.remove('row-err');
       if (!ad.trim()) { ['birim', 'stok', 'bf', 'tutar'].forEach(c => set(c, '')); return; }
@@ -62,7 +63,8 @@ function KalemEditor({ rows = [], onChange = () => {}, stokKontrol = true } = {}
 
       set('birim', esc(madde.birim));
       const gecerli = isNaN(miktar) || miktar <= 0;
-      if (gecerli) hatalar.push(`${madde.ad}: miktar girin (ondalık için virgül, ör. 2,5)`);
+      if (belirsiz) { hatalar.push(`${madde.ad}: "${ham}" belirsiz — binlik ayırıcı kullanmayın; ondalık için virgül yazın (ör. ${ham.replace('.', ',')})`); tr.classList.add('row-err'); }
+      else if (gecerli) hatalar.push(`${madde.ad}: miktar girin (ondalık için virgül, ör. 2,5)`);
       else if (r3(miktar) !== miktar) { hatalar.push(`${madde.ad}: en fazla 3 ondalık (daha küçük miktar için mg kullanın)`); tr.classList.add('row-err'); }
 
       if (stokKontrol) {
@@ -77,7 +79,7 @@ function KalemEditor({ rows = [], onChange = () => {}, stokKontrol = true } = {}
 
       const bf = Number(madde.son_alis_fiyati) || 0;
       set('bf', madde.fiyat_var ? `${fmtTLd(bf)} / ${esc(madde.birim)}` : '<span class="tag warn" title="Faturalı alış yok; maliyet eksik hesaplanır">Fiyat yok</span>');
-      const t = gecerli ? 0 : r2(miktar * bf);
+      const t = gecerli ? 0 : carpYuvarla(2, miktar, bf);   // sunucuyla aynı kesin yuvarlama
       set('tutar', gecerli ? '' : fmtTL(t));
       toplam += t;
     });
@@ -115,6 +117,6 @@ function KalemEditor({ rows = [], onChange = () => {}, stokKontrol = true } = {}
     update,
     setRows,
     getRows: () => readRows().filter(r => r.ad.trim())
-      .map(r => ({ madde_id: r.madde?.id || null, ad: r.ad.trim(), miktar: r.miktar, madde: r.madde }))
+      .map(r => ({ madde_id: r.madde?.id || null, ad: r.ad.trim(), miktar: r.miktar, madde: r.madde, tr: r.tr }))
   };
 }

@@ -14,7 +14,8 @@ Pages.majistral = {
     let satisElle = false;
     let aktifSablon = null;
     let kirli = false;
-    let islemId = yeniIslemId();   // aynı majistral tekrar gönderilirse sunucu ikinci kez düşmez
+    const taslak = params.taslak || null;   // sonucu belirsiz kalmış kayıt (aynı işlem kimliğiyle geri açılır)
+    let islemId = taslak?.islem_id || yeniIslemId();   // aynı majistral tekrar gönderilirse sunucu ikinci kez düşmez
     App.isDirty = () => kirli;
     App.guard = async () => !kirli || confirmDialog('Kaydedilmemiş majistral bilgileri kaybolacak. Çıkmak istiyor musunuz?', { okLabel: 'Çık', danger: true });
 
@@ -131,7 +132,9 @@ Pages.majistral = {
       box.classList.remove('hidden');
       box.innerHTML = `<span>Şablon <b>${fmtNum(aktifSablon.hazirlanan_miktar)} ${esc(aktifSablon.hazirlanan_birim || '')}</b> için.
         Farklı miktar hazırlayacaksanız yukarıdaki "Hazırlanan miktar"ı ve birimini değiştirip</span>
-        <button class="btn sm" id="m-olcekle">Miktarları ölçekle</button>`;
+        <button class="btn sm" id="m-olcekle">Miktarları ölçekle</button>
+        <label class="check small" style="margin-top:6px"><input type="checkbox" id="m-elle"> Formülü bilerek değiştirdim; madde miktarları yazıldığı haliyle doğru
+          (nedenini Açıklama'ya yazın)</label>`;
       $('#m-olcekle').onclick = () => {
         const yeni = parseNum($('#m-hmiktar').value);
         const yeniBirim = $('#m-hbirim').value;
@@ -178,6 +181,7 @@ Pages.majistral = {
       const btn = e.currentTarget;
       kaydediliyor = true;
       btn.disabled = true;   // çift tıklamada iki kayıt olmasın
+      let gonderildi = false;
       try {
         const ad = $('#m-ad').value.trim();
         const rows = editor.getRows();
@@ -191,23 +195,36 @@ Pages.majistral = {
         const toplam = r2(ozet.toplam + ek);
         const fiyatsiz = rows.filter(r => !r.madde.fiyat_var).map(r => r.madde.ad);
 
-        // Şablonla hazırlanan miktar sonradan değiştirildiyse ölçek uyuşmazlığını sor
+        // Şablonla hazırlanan miktar sonradan değiştirildiyse: ölçeklenmeden kaydedilemez
+        // (aynı miktar farklı birimle yazıldıysa, ör. 0,1 L = 100 ml, uyuşmazlık sayılmaz)
         let olcekUyari = '';
-        if (aktifSablon && olcekli && hm !== null &&
-            (hm !== olcekli.miktar || $('#m-hbirim').value !== olcekli.birim)) {
-          olcekUyari = `<br><br><span class="txt-err">Dikkat: madde miktarları ${fmtNum(olcekli.miktar)} ${esc(olcekli.birim)} için,
-            hazırlanan miktar ise ${fmtNum(hm)} ${esc($('#m-hbirim').value)} yazılı. "Miktarları ölçekle"yi kullanmadıysanız formül orantısız olabilir.</span>`;
+        if (aktifSablon && olcekli && hm !== null) {
+          const cev = birimCevir(hm, $('#m-hbirim').value, olcekli.birim);
+          const uyusmaz = cev === null || Math.abs(cev - olcekli.miktar) > 1e-9;
+          if (uyusmaz) {
+            const elle = $('#m-elle')?.checked;
+            if (!elle) {
+              throw new Error(`Madde miktarları ${fmtNum(olcekli.miktar)} ${olcekli.birim} için; hazırlanan miktar ${fmtNum(hm)} ${$('#m-hbirim').value} yazılı. ` +
+                '"Miktarları ölçekle"ye basın ya da formülü bilerek değiştirdiyseniz kutuyu işaretleyip nedenini Açıklama\'ya yazın.');
+            }
+            if (!$('#m-aciklama').value.trim()) throw new Error('Formül değişikliğinin nedenini Açıklama alanına yazın');
+            olcekUyari = `<br><br><span class="txt-err">Formül elle değiştirildi: miktarlar ${fmtNum(olcekli.miktar)} ${esc(olcekli.birim)} şablonundan ölçeklenmedi.</span>`;
+          }
         }
 
+        // Onayda her maddenin OKUNAN miktarı gösterilir (yanlış ayrıştırma gözden kaçmasın)
         const ok = await confirmDialog(
-          `<b>${esc(ad)}</b> kaydedilecek ve kullanılan ${rows.length} madde stoktan düşülecek.<br><br>
+          `<b>${esc(ad)}</b> kaydedilecek ve şu miktarlar stoktan düşülecek:
+           <table class="tbl" style="margin-top:8px"><tbody>${rows.map(r => `<tr><td>${esc(r.madde.ad)}</td>
+             <td class="num"><b>${fmtNum(r.miktar)} ${esc(r.madde.birim)}</b></td></tr>`).join('')}</tbody></table><br>
            Toplam maliyet: <b>${fmtTL(toplam)}</b> · Satış: <b>${fmtTL(satis)}</b>` +
           (fiyatsiz.length ? `<br><br><span class="txt-err">Şu maddelerin alış fiyatı bilinmiyor; maliyet eksik hesaplanacak ve kayıt "maliyet eksik" olarak işaretlenecek: ${fiyatsiz.map(esc).join(', ')}</span>` : '') +
           olcekUyari,
           { okLabel: 'Kaydet' });
         if (!ok) return;
 
-        const id = await API.majistralKaydet({
+        if (rows.some(r => sayiBelirsiz($('[data-f=miktar]', r.tr)?.value))) throw new Error('Belirsiz miktar var (ör. 1.250). Virgül kullanın.');
+        const veri = {
           islem_id: islemId,
           ad,
           hasta: $('#m-hasta').value.trim(),
@@ -220,12 +237,18 @@ Pages.majistral = {
           satis_fiyati: satis,
           beklenen_maliyet: toplam,
           kalemler: rows.map(r => ({ madde_id: r.madde_id, miktar: r.miktar }))
-        });
+        };
+        // Sonuç gelene kadar bu bilgisayarda saklanır (bağlantı koparsa iki kez düşülmesin)
+        Bekleyen.kaydet('majistral', veri);
+        gonderildi = true;
+        const id = await API.majistralKaydet(veri);
+        Bekleyen.temizle(islemId);
         kirli = false;
         toast('Majistral kaydedildi, stoklar düşüldü');
         App.go('gecmis', { ac: id });
       } catch (err) {
-        toast(err.message, 'err');
+        if (gonderildi) Bekleyen.sonuc(err, islemId);
+        toast(err.kod === 'AG' ? 'Sunucuya ulaşılamadı; kaydın yapılıp yapılmadığı belli değil. Bağlantı gelince aynı formdan tekrar "Kaydet"e basın — stok iki kez düşülmez.' : err.message, 'err');
         // Stok ya da fiyat başka bir bilgisayardan değişmiş olabilir: güncel değerleri çek
         Store.maddeleriYukle().then(() => {
           editor.update();
@@ -287,6 +310,18 @@ Pages.majistral = {
       $('#m-ek').value = numIn(k.ek_maliyet, 2);
       if (k.kar_orani !== null && k.kar_orani !== undefined) $('#m-kar').value = numIn(k.kar_orani, 2);
       editor.setRows(k.majistral_kalemleri.map(x => ({ madde_id: x.madde_id, ad: x.maddeler?.ad, miktar: Number(x.miktar) })));
+    } else if (taslak) {
+      $('#m-ad').value = taslak.ad || '';
+      $('#m-hasta').value = taslak.hasta || '';
+      $('#m-aciklama').value = taslak.aciklama || '';
+      $('#m-hmiktar').value = numIn(taslak.hazirlanan_miktar);
+      if (taslak.hazirlanan_birim) $('#m-hbirim').value = taslak.hazirlanan_birim;
+      $('#m-ek').value = numIn(taslak.ek_maliyet, 2);
+      if (taslak.kar_orani !== null && taslak.kar_orani !== undefined) $('#m-kar').value = numIn(taslak.kar_orani, 2);
+      editor.setRows(taslak.kalemler.map(x => ({ madde_id: x.madde_id, miktar: Number(x.miktar) })));
+      if (taslak.satis_fiyati !== null && taslak.satis_fiyati !== undefined) { satisElle = true; $('#m-satis').value = numIn(taslak.satis_fiyati, 2); }
+      kirli = true;
+      toast('Sunucuya ulaşmamış majistral kaydı geri yüklendi. Kontrol edip kaydedin; stok iki kez düşülmez.');
     }
     hesapla();
     $('#m-ad').focus();

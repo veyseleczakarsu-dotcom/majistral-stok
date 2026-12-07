@@ -9,20 +9,26 @@ function esc(v) {
 }
 
 /*
- * Türkçe sayı okuma. Ondalık ayırıcı virgüldür; nokta binlik ayırıcıdır.
- *   "1250" "1.250" "1.250,5" "2,5" → 1250, 1250, 1250.5, 2.5
- *   "2.5" (noktadan sonra 3 hane değil) → 2,5 kabul edilir (yaygın yazım)
- *   "1.2,5", "1 2", "1,2,3", "12.34.5" → geçersiz (NaN)
+ * Sayı okuma. Ondalık ayırıcı virgüldür; BİNLİK AYIRICI KABUL EDİLMEZ.
+ *   "1250" "2,5" "0,125"        → 1250, 2.5, 0.125
+ *   "2.5" "0.125" "0.001"        → noktalı ondalık da kabul edilir (başka programdan kopyalama)
+ *   "1.250" "12.500"             → BELİRSİZ (bin iki yüz elli mi, bir virgül iki yüz elli mi?) → reddedilir
+ *   "1.250,5", "1 2", "1,2,3"    → geçersiz
  * Boş giriş NaN döner; sonlu olmayan değerler reddedilir.
  */
+function sayiBelirsiz(v) {
+  const s = String(v ?? '').trim().replace(/^-/, '');
+  const m = /^(\d+)\.(\d{3})$/.exec(s);
+  return !!m && !/^0+$/.test(m[1]);
+}
 function parseNum(v) {
   if (v === null || v === undefined) return NaN;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
   const s = String(v).trim();
   if (!s) return NaN;
   let n;
-  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) n = Number(s.replace(/\./g, '').replace(',', '.'));   // 1.250 / 1.250,5
-  else if (/^-?\d+(,\d+)?$/.test(s)) n = Number(s.replace(',', '.'));                               // 1250 / 2,5
-  else if (/^-?\d+\.\d{1,2}$|^-?\d+\.\d{4,}$/.test(s)) n = Number(s);                                 // 2.5 / 0.0005
+  if (/^-?\d+(,\d+)?$/.test(s)) n = Number(s.replace(',', '.'));      // 1250 / 2,5
+  else if (/^-?\d+\.\d+$/.test(s) && !sayiBelirsiz(s)) n = Number(s);   // 2.5 / 0.125
   else return NaN;
   return Number.isFinite(n) ? n : NaN;
 }
@@ -33,15 +39,45 @@ function sayiAlan(v, alan, { bos = NaN, min = -Infinity, max = Infinity, ondalik
     if (Number.isNaN(bos)) throw new Error(`${alan}: değer girin`);
     return bos;
   }
+  if (sayiBelirsiz(v)) {
+    const [t, k] = String(v).trim().split('.');
+    throw new Error(`${alan}: "${v}" belirsiz — ${t}${k} mü, ${t},${k} mi? Binlik ayırıcı kullanmayın; tam sayı için ${t}${k}, ondalık için ${t},${k} yazın.`);
+  }
   const n = parseNum(v);
-  if (Number.isNaN(n)) throw new Error(`${alan}: "${v}" geçerli bir sayı değil (ondalık için virgül kullanın, ör. 2,5)`);
-  if (n < min || n > max) throw new Error(`${alan}: ${min === 0 ? '0 veya daha büyük' : 'geçersiz aralık'} olmalı`);
-  if (Math.round(n * 10 ** ondalik) / 10 ** ondalik !== n) throw new Error(`${alan}: en fazla ${ondalik} ondalık basamak girilebilir`);
+  if (Number.isNaN(n)) throw new Error(`${alan}: "${v}" geçerli bir sayı değil (ondalık için virgül kullanın, ör. 2,5; binlik ayırıcı kullanmayın)`);
+  if (n < min || n > max) throw new Error(`${alan}: ${min === 0 ? '0 veya daha büyük' : min > 0 ? min + ' veya daha büyük' : 'geçersiz aralık'} olmalı`);
+  if (carpYuvarla(ondalik, n) !== n) throw new Error(`${alan}: en fazla ${ondalik} ondalık basamak girilebilir`);
   return n;
 }
 
-const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-const r3 = n => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
+/*
+ * Kesin ondalık çarpım ve yuvarlama (PostgreSQL numeric ile aynı sonuç):
+ * sayılar ondalık metinleri üzerinden tam sayıya çevrilir, çarpılır ve
+ * "yarım sıfırdan uzağa" kuralıyla yuvarlanır. Ör. 10,075 → 10,08 (kayan noktada 10,07 çıkar).
+ */
+function _ondalik(x) {
+  let s = typeof x === 'string' ? x.trim() : String(x);
+  if (/e/i.test(s)) s = Number(s).toFixed(15).replace(/0+$/, '');
+  const neg = s.startsWith('-');
+  if (neg) s = s.slice(1);
+  const [a, b = ''] = s.split('.');
+  return [BigInt((a || '0') + b) * (neg ? -1n : 1n), b.length];
+}
+function carpYuvarla(dp, ...xs) {
+  let v = 1n, sc = 0;
+  for (const x of xs) { const [a, s] = _ondalik(x); v *= a; sc += s; }
+  if (sc <= dp) return Number(v * 10n ** BigInt(dp - sc)) / 10 ** dp;
+  const bol = 10n ** BigInt(sc - dp);
+  let q = v / bol;
+  const r = v % bol;
+  if ((r < 0n ? -r : r) * 2n >= bol) q += v < 0n ? -1n : 1n;
+  return Number(q) / 10 ** dp;
+}
+// (100 - oran) / 100 kesin ondalık metin olarak (iskonto için)
+const kalanOran = oran => { const n = 10000 - Math.round(Number(oran) * 100); return (n / 10000).toString(); };
+
+const r2 = n => carpYuvarla(2, Number(n) || 0);
+const r3 = n => carpYuvarla(3, Number(n) || 0);
 const yeniIslemId = () => (crypto.randomUUID ? crypto.randomUUID()
   : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }));
 

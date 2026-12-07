@@ -23,7 +23,7 @@ Pages.stok = {
           <option value="aktif">Aktif maddeler</option>
           <option value="stokta">Stokta olanlar</option>
           <option value="kritik">Kritik seviyedekiler</option>
-          <option value="skt">SKT'si yaklaşan / geçmiş</option>
+          <option value="skt">SKT'si yaklaşan / geçmiş / girilmemiş</option>
           <option value="yok">Stokta olmayanlar</option>
           <option value="pasif">Pasif maddeler</option>
           <option value="hepsi">Hepsi</option>
@@ -49,7 +49,7 @@ Pages.stok = {
           case 'aktif': return m.aktif;
           case 'stokta': return m.aktif && stok > 0;
           case 'kritik': return m.aktif && m.kritik;
-          case 'skt': return m.aktif && stok > 0 && m.en_yakin_skt && daysUntil(m.en_yakin_skt) <= gun;
+          case 'skt': return m.aktif && stok > 0 && ((m.en_yakin_skt && daysUntil(m.en_yakin_skt) <= gun) || Number(m.skt_eksik_stok) > 0);
           case 'yok': return m.aktif && stok <= 0;
           case 'pasif': return !m.aktif;
           default: return true;
@@ -63,7 +63,10 @@ Pages.stok = {
           : Number(m.stok) <= 0 ? '<span class="tag err">Stokta yok</span>'
           : m.kritik ? '<span class="tag err">Kritik</span>'
           : '<span class="tag ok">Var</span>';
-        const gecmis = Number(m.skt_gecmis_stok) > 0 ? `<div class="small txt-err">${fmtNum(m.skt_gecmis_stok)} ${esc(m.birim)} SKT geçmiş</div>` : '';
+        const eksik = Number(m.skt_eksik_stok) || 0;
+        const gecmisMiktar = Number(m.skt_gecmis_stok) - eksik;
+        const gecmis = (gecmisMiktar > 0 ? `<div class="small txt-err">${fmtNum(gecmisMiktar)} ${esc(m.birim)} SKT geçmiş</div>` : '') +
+          (eksik > 0 ? `<div class="small txt-err">${fmtNum(eksik)} ${esc(m.birim)} SKT girilmemiş (kullanılamaz)</div>` : '');
         return `<tr class="click" data-id="${m.id}">
           <td><b>${esc(m.ad)}</b></td>
           <td class="num">${fmtNum(m.stok)} ${esc(m.birim)}${gecmis}</td>
@@ -88,8 +91,9 @@ Pages.stok = {
 /* Madde ekle / düzenle */
 const MaddeForm = {
   ac(madde, onSaved, { ad = '' } = {}) {
-    const m = madde || { ad, birim: 'g', kritik_stok: 0, notlar: '', aktif: true };
+    const m = madde || { ad, birim: 'g', kritik_stok: 0, notlar: '', aktif: true, skt_gerekli: true };
     const birimKilit = madde && (Number(madde.stok) > 0 || Number(madde.son_alis_fiyati) > 0);
+    const yon = Yetki.yonetici();
     openModal({
       title: madde ? 'Maddeyi düzenle' : 'Yeni madde',
       body: `
@@ -100,7 +104,17 @@ const MaddeForm = {
             ${birimKilit ? '<span class="small muted">Stok hareketi olduğu için birim değiştirilemez</span>' : ''}</label>
           <label>Kritik stok seviyesi<input class="in num" id="mf-kritik" inputmode="decimal" value="${esc(numIn(m.kritik_stok))}"></label>
         </div>
+        <label class="check"><input type="checkbox" id="mf-skt" ${m.skt_gerekli !== false ? 'checked' : ''} ${yon ? '' : 'disabled'}>
+          <span><b>SKT zorunlu</b> — faturada ve sayımda SKT istenir; SKT'si girilmemiş parti majistralde kullanılmaz.
+          ${yon ? '' : '<span class="small muted">(yalnızca yönetici değiştirir)</span>'}</span></label>
         <label>Notlar<textarea id="mf-not" rows="2">${esc(m.notlar || '')}</textarea></label>
+        ${yon ? `<details ${m.acilis_maliyeti ? 'open' : ''}><summary class="small">Açılış maliyeti (faturası olmayan stok için)</summary>
+          <div class="form-grid" style="margin-top:6px">
+            <label>Birim maliyet (TL / ${esc(m.birim)})<input class="in num" id="mf-acilis" inputmode="decimal" value="${esc(numIn(m.acilis_maliyeti, 6))}"></label>
+            <label>Dayanağı * (belge no / açıklama)<input class="in" id="mf-acilis-not" value="${esc(m.acilis_maliyet_notu || '')}" placeholder="Örn. 2025 son faturası K-123"></label>
+          </div>
+          <p class="hint">Bu maddenin hiç faturalı alışı yoksa majistral maliyeti bu değerle hesaplanır ve kayıt "maliyet eksik" sayılmaz. Faturalı alış girilince fatura fiyatı kullanılır.</p>
+        </details>` : ''}
         <p class="hint">Stok birimi, maddenin stokta tutulacağı ve majistralde kullanılacağı birimdir (katılar için genelde g veya mg, sıvılar için ml, cc veya L, vitamin/hormon gibi etken maddeler için IU, kap/etiket gibi malzemeler için adet).</p>`,
       actions: [
         { label: 'Vazgeç', cls: 'ghost' },
@@ -111,8 +125,15 @@ const MaddeForm = {
               ad: $('#mf-ad').value.trim(),
               birim: $('#mf-birim').value,
               kritik_stok: sayiAlan($('#mf-kritik').value, 'Kritik seviye', { bos: 0, min: 0 }),
-              notlar: $('#mf-not').value.trim() || null
+              notlar: $('#mf-not').value.trim() || null,
+              skt_gerekli: $('#mf-skt').checked
             };
+            if (!madde && !yon) delete veri.skt_gerekli;   // personel yeni maddede varsayılanı kullanır
+            if (yon) {
+              veri.acilis_maliyeti = sayiAlan($('#mf-acilis').value, 'Açılış maliyeti', { bos: null, min: 0, ondalik: 6 });
+              veri.acilis_maliyet_notu = $('#mf-acilis-not').value.trim();
+              if (veri.acilis_maliyeti && !veri.acilis_maliyet_notu) throw new Error('Açılış maliyetinin dayanağını yazın');
+            }
             if (!veri.ad) throw new Error('Madde adını girin');
             if (birimKilit) delete veri.birim;
             const id = await API.maddeKaydet(veri);
@@ -124,10 +145,11 @@ const MaddeForm = {
         }
       ]
     });
+    $('#mf-birim').onchange = e => { if (!madde) $('#mf-skt').checked = e.target.value !== 'adet'; };
   }
 };
 
-/* Madde detayı: partiler, hareketler, düzeltme */
+/* Madde detayı: partiler, hareketler, stok işlemleri */
 const StokDetay = {
   async ac(id, onChanged) {
     let degisti = false;
@@ -140,17 +162,21 @@ const StokDetay = {
       if (!m) { modal.body.innerHTML = '<div class="empty">Madde bulunamadı</div>'; return; }
       const [partiler, hareketler] = await Promise.all([API.partiler(id), API.hareketler(id)]);
       const gun = Store.sktUyariGun;
+      const sktHucre = p => p.skt ? (Number(p.kalan) > 0 ? sktTag(p.skt, gun) : fmtDate(p.skt))
+        : m.skt_gerekli && Number(p.kalan) > 0
+          ? `<span class="tag err">SKT yok</span> ${Yetki.yonetici() ? `<button class="btn sm" data-skt="${p.id}">SKT gir</button>` : ''}` : '–';
       $('.modal-head h2', modal.el).textContent = m.ad;
       modal.body.innerHTML = `
         <div class="info-grid">
           <div><div class="lbl">Toplam stok</div><div class="val">${fmtNum(m.stok)} ${esc(m.birim)}</div></div>
-          <div><div class="lbl">Kullanılabilir (SKT geçerli)</div><div class="val">${fmtNum(m.gecerli_stok)} ${esc(m.birim)}</div></div>
+          <div><div class="lbl">Kullanılabilir (SKT geçerli)</div><div class="val">${fmtNum(m.gecerli_stok)} ${esc(m.birim)}</div>
+            ${Number(m.skt_eksik_stok) > 0 ? `<div class="small txt-err">${fmtNum(m.skt_eksik_stok)} ${esc(m.birim)} SKT girilmemiş</div>` : ''}</div>
           <div><div class="lbl">Son alış birim maliyeti</div><div class="val">${Number(m.son_alis_fiyati) ? fmtTLd(m.son_alis_fiyati) + ' / ' + esc(m.birim) : '–'}</div>
-            <div class="small muted">${m.son_alis_tarihi ? fmtDate(m.son_alis_tarihi) + ' · ' + esc(m.son_tedarikci) : ''}</div></div>
+            <div class="small muted">${m.son_alis_tarihi ? fmtDate(m.son_alis_tarihi) + ' · ' + esc(m.son_tedarikci) : m.acilis_maliyeti ? 'Açılış maliyeti: ' + esc(m.acilis_maliyet_notu || '') : ''}</div></div>
           <div><div class="lbl">Stok değeri</div><div class="val">${fmtTL(m.stok_degeri)}</div></div>
           <div><div class="lbl">Kritik seviye</div><div class="val">${Number(m.kritik_stok) ? fmtNum(m.kritik_stok) + ' ' + esc(m.birim) : '–'}</div></div>
           <div><div class="lbl">En yakın SKT</div><div class="val">${Number(m.stok) > 0 ? sktTag(m.en_yakin_skt, gun) : '–'}</div></div>
-          <div><div class="lbl">Durum</div><div class="val">${m.aktif ? 'Aktif' : 'Pasif'}</div></div>
+          <div><div class="lbl">Durum</div><div class="val">${m.aktif ? 'Aktif' : 'Pasif'} · SKT ${m.skt_gerekli ? 'zorunlu' : 'isteğe bağlı'}</div></div>
           <div><div class="lbl">Not</div><div class="val small">${esc(m.notlar || '–')}</div></div>
         </div>
         <div class="actions" style="margin-bottom:16px">
@@ -167,31 +193,33 @@ const StokDetay = {
               <td>${fmtDate(p.giris_tarihi)}</td>
               <td>${p.faturalar ? esc(p.faturalar.tedarikci) + (p.faturalar.fatura_no ? ' · ' + esc(p.faturalar.fatura_no) : '') + (p.faturalar.durum === 'iptal' ? ' <span class="tag err">iptal</span>' : '') : '<span class="muted">Sayım fazlası</span>'}</td>
               <td>${esc(p.parti_no || '–')}</td>
-              <td>${Number(p.kalan) > 0 ? sktTag(p.skt, gun) : fmtDate(p.skt)}</td>
+              <td>${sktHucre(p)}</td>
               <td class="num">${fmtNum(p.miktar)}</td>
               <td class="num"><b>${fmtNum(p.kalan)}</b></td>
               <td class="num">${fmtTLd(p.birim_maliyet)}</td></tr>`).join('') : emptyRow(7, 'Henüz giriş yok')}
           </tbody></table></div>
-        <h3 style="margin-top:16px">Hareketler <span class="muted small">(son ${hareketler.length})</span></h3>
+        <h3 style="margin-top:16px">Hareketler <span class="muted small">(son ${hareketler.length}; parti no ve SKT işlem anındaki haliyle)</span></h3>
         <div class="tbl-wrap"><table class="tbl">
-          <thead><tr><th>Tarih</th><th>İşlem</th><th>Açıklama</th><th>Parti</th><th class="num">Miktar</th><th>Kullanıcı</th></tr></thead>
+          <thead><tr><th>Tarih</th><th>İşlem</th><th>Açıklama</th><th>Parti / SKT</th><th class="num">Miktar</th><th>Kullanıcı</th></tr></thead>
           <tbody>${hareketler.length ? hareketler.map(h => `
             <tr><td>${fmtDateTime(h.tarih)}</td><td>${HAREKET_TUR[h.tur] || h.tur}</td>
               <td>${h.majistraller ? '#' + h.majistraller.no + ' ' + esc(h.majistraller.ad)
                 : h.faturalar ? esc(h.faturalar.tedarikci) + (h.faturalar.fatura_no ? ' · ' + esc(h.faturalar.fatura_no) : '')
-                : ''}${h.aciklama && !h.majistraller ? `<div class="small muted">${esc(h.aciklama)}</div>` : h.majistraller && h.tur === 'majistral_iptal' ? `<div class="small muted">${esc(h.aciklama || '')}</div>` : ''}</td>
-              <td>${esc(h.partiler?.parti_no || '')}</td>
+                : ''}${h.belge_no ? `<div class="small">İade belgesi: <b>${esc(h.belge_no)}</b>${h.tutar !== null ? ' · ' + fmtTL(h.tutar) : ''}</div>` : ''}${h.aciklama && !h.majistraller ? `<div class="small muted">${esc(h.aciklama)}</div>` : h.majistraller && h.tur === 'majistral_iptal' ? `<div class="small muted">${esc(h.aciklama || '')}</div>` : ''}</td>
+              <td>${esc(h.parti_no || '')}${h.skt ? `<div class="small muted">${fmtDate(h.skt)}</div>` : ''}</td>
               <td class="num ${Number(h.miktar) < 0 ? 'txt-err' : 'txt-ok'}">${Number(h.miktar) > 0 ? '+' : ''}${fmtNum(h.miktar)} ${esc(m.birim)}</td>
               <td class="small muted">${esc(h.kullanici || '')}</td></tr>`).join('') : emptyRow(6, 'Hareket yok')}
           </tbody></table></div>`;
 
       modal.body.onclick = async e => {
+        const skt = e.target.closest('[data-skt]')?.dataset.skt;
+        if (skt) return SktGir.ac(m, partiler.find(p => p.id === skt), () => { degisti = true; yenile(); });
         const a = e.target.closest('[data-a]')?.dataset.a;
         if (!a) return;
         if (a !== 'duzenle' && !Yetki.kontrol()) return;
         try {
           if (a === 'duzenle') MaddeForm.ac(m, () => { degisti = true; yenile(); });
-          if (a === 'duzelt') StokDuzelt.ac(m, partiler, () => { degisti = true; yenile(); });
+          if (a === 'duzelt') await StokDuzelt.ac(m, () => { degisti = true; yenile(); });
           if (a === 'aktif') {
             await API.maddeDurum(m.id, !m.aktif);
             degisti = true; toast(m.aktif ? 'Madde pasife alındı' : 'Madde aktifleştirildi'); yenile();
@@ -208,35 +236,74 @@ const StokDetay = {
   }
 };
 
+/* SKT'si girilmemiş partiye SKT girme (yönetici) */
+const SktGir = {
+  ac(m, p, onSaved) {
+    if (!p || !Yetki.kontrol()) return;
+    openModal({
+      title: `SKT gir — ${m.ad}`,
+      body: `<p>${p.faturalar ? esc(p.faturalar.tedarikci) + (p.faturalar.fatura_no ? ' · ' + esc(p.faturalar.fatura_no) : '') : 'Sayım fazlası'} partisi,
+          kalan ${fmtNum(p.kalan)} ${esc(m.birim)}. Ambalajın üzerindeki SKT'yi girin.</p>
+        <div class="form-grid"><label>SKT *<input class="in" type="date" id="sg-skt"></label>
+          <label>Parti no<input class="in" id="sg-pno" value="${esc(p.parti_no || '')}"></label></div>`,
+      actions: [{ label: 'Vazgeç', cls: 'ghost' }, { label: 'Kaydet', cls: 'primary', onClick: async () => {
+        const skt = $('#sg-skt').value;
+        if (!skt) throw new Error('SKT girin');
+        await API.partiSktBelirle(p.id, skt, $('#sg-pno').value.trim());
+        toast('SKT kaydedildi');
+        onSaved();
+      } }]
+    });
+  }
+};
+
 /* Stok işlemleri (yönetici): fire, imha, tedarikçiye iade, sayım */
 const STOK_ISLEM = {
   fire: 'Fire / kırılma / dökülme',
   imha: 'İmha (SKT geçti, bozuldu)',
   iade: 'Tedarikçiye iade',
-  sayim: 'Sayım (sayılan miktarı girin)'
+  sayim: 'Sayım (parti parti sayılan miktar)'
 };
 const StokDuzelt = {
-  ac(m, partiler, onSaved) {
+  async ac(m, onSaved) {
+    // Sayım karşılaştırması için: önce son hareket numarası, sonra güncel partiler.
+    // Kayıt anında arada hareket olduysa sunucu sayımı reddeder.
+    const surum = await API.sonHareket(m.id);
+    const partiler = await API.partiler(m.id);
     const acik = partiler.filter(p => Number(p.kalan) > 0);
+    const iadelik = acik.filter(p => p.faturalar && p.faturalar.durum === 'aktif');
+    const pEtiket = p => `${p.faturalar ? esc(p.faturalar.tedarikci) + (p.faturalar.fatura_no ? ' ' + esc(p.faturalar.fatura_no) : '') : 'Sayım fazlası'} · ${esc(p.parti_no || 'partisiz')} · SKT ${fmtDate(p.skt)} · kalan ${fmtNum(p.kalan)}`;
     openModal({
       title: `Stok işlemi — ${m.ad}`,
+      wide: true,
       body: `
         <label>İşlem<select id="sd-tur">
           ${Object.entries(STOK_ISLEM).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}
         </select></label>
-        <div class="form-grid">
-          <label id="sd-miktar-l">Düşülecek miktar (${esc(m.birim)}) *<input class="in num" id="sd-miktar" inputmode="decimal"></label>
-          <label id="sd-parti-l">Hangi partiden<select id="sd-parti">
-            <option value="">Otomatik (SKT'si en yakın / geçmiş olandan başla)</option>
-            ${acik.map(p => `<option value="${p.id}">${esc(p.parti_no || 'Partisiz')} · SKT ${fmtDate(p.skt)} · kalan ${fmtNum(p.kalan)}</option>`).join('')}
-          </select></label>
-          <label id="sd-say-l" class="hidden">Sayılan miktar (${esc(m.birim)}) *<input class="in num" id="sd-sayilan" inputmode="decimal"></label>
-          <label id="sd-pno-l" class="hidden">Fazla çıkarsa parti no<input class="in" id="sd-pno"></label>
-          <label id="sd-skt-l" class="hidden">Fazla çıkarsa SKT<input class="in" type="date" id="sd-skt"></label>
+        <div id="sd-dus">
+          <div class="form-grid">
+            <label>Düşülecek miktar (${esc(m.birim)}) *<input class="in num" id="sd-miktar" inputmode="decimal"></label>
+            <label><span id="sd-parti-lbl">Hangi partiden</span><select id="sd-parti"></select></label>
+          </div>
+          <div class="form-grid hidden" id="sd-iade">
+            <label>İade belgesi no (iade faturası / irsaliye) *<input class="in" id="sd-belge"></label>
+            <label>İade tutarı (TL, KDV dahil)<input class="in num" id="sd-tutar" inputmode="decimal"></label>
+          </div>
         </div>
-        <label>Açıklama <span id="sd-zorunlu">*</span><input class="in" id="sd-aciklama" placeholder="Örn. Şişe kırıldı / SKT geçti / Depoya iade"></label>
-        <p class="hint">Sistemdeki toplam stok: <b>${fmtNum(m.stok)} ${esc(m.birim)}</b>.
-          Sayımda fark otomatik hesaplanır; eksikse SKT'si geçmiş/en yakın partiden düşülür, fazlaysa son alış fiyatıyla yeni parti açılır.</p>`,
+        <div id="sd-say" class="hidden">
+          <p class="hint">Her partiyi ayrı sayın ve bulunan miktarı yazın. Sayım ekranı açıkken bu maddede başka işlem (fatura, majistral) yapılırsa sayım reddedilir; yeniden sayılır.</p>
+          <table class="tbl"><thead><tr><th>Parti</th><th class="num">Sistemde</th><th>Sayılan (${esc(m.birim)}) *</th></tr></thead>
+            <tbody>${acik.map(p => `<tr><td class="small">${pEtiket(p)}</td><td class="num">${fmtNum(p.kalan)}</td>
+              <td><input class="in num" data-sayim="${p.id}" inputmode="decimal"></td></tr>`).join('') || emptyRow(3, 'Stokta parti yok')}</tbody></table>
+          ${acik.length ? '<button class="btn sm ghost" id="sd-ayni" type="button">Boş olanları sistemdekiyle aynı say</button>' : ''}
+          <h4 style="margin:12px 0 4px">Partisi belli olmayan fazla stok (varsa)</h4>
+          <div class="form-grid cols-3">
+            <label>Miktar (${esc(m.birim)})<input class="in num" id="sd-fazla" inputmode="decimal"></label>
+            <label>Parti no<input class="in" id="sd-pno"></label>
+            <label>SKT ${m.skt_gerekli ? '*' : ''}<input class="in" type="date" id="sd-skt"></label>
+          </div>
+        </div>
+        <label>Açıklama <span id="sd-zorunlu">*</span><input class="in" id="sd-aciklama" placeholder="Örn. Şişe kırıldı / SKT geçti / Depoya iade"></label>`,
       actions: [
         { label: 'Vazgeç', cls: 'ghost' },
         {
@@ -245,30 +312,62 @@ const StokDuzelt = {
             const aciklama = $('#sd-aciklama').value.trim();
             const p = { madde_id: m.id, tur, aciklama };
             if (tur === 'sayim') {
-              p.sayilan = sayiAlan($('#sd-sayilan').value, 'Sayılan miktar', { min: 0 });
-              p.parti_no = $('#sd-pno').value.trim();
-              p.skt = $('#sd-skt').value || null;
-              const fark = r3(p.sayilan - Number(m.stok));
-              if (fark === 0) { toast('Fark yok, stok zaten doğru.'); return; }
-              if (!await confirmDialog(`Sistemde ${fmtNum(m.stok)}, sayılan ${fmtNum(p.sayilan)} ${esc(m.birim)}.<br>Fark: <b>${fark > 0 ? '+' : ''}${fmtNum(fark)} ${esc(m.birim)}</b> işlenecek. Onaylıyor musunuz?`, { okLabel: 'İşle' })) return false;
+              p.surum = surum;
+              p.partiler = $$('[data-sayim]').map(i => {
+                const pa = acik.find(x => x.id === i.dataset.sayim);
+                return { parti_id: pa.id, sayilan: sayiAlan(i.value, `${pa.parti_no || 'Partisiz'} (SKT ${fmtDate(pa.skt)}) sayılan`, { min: 0 }), _kalan: Number(pa.kalan), _ad: pEtiket(pa) };
+              });
+              const fazla = sayiAlan($('#sd-fazla').value, 'Fazla miktar', { bos: 0, min: 0 });
+              if (fazla > 0) {
+                p.fazla = { miktar: fazla, parti_no: $('#sd-pno').value.trim(), skt: $('#sd-skt').value || null };
+                if (m.skt_gerekli && !p.fazla.skt) throw new Error('Fazla stok için SKT girin');
+              }
+              const farklar = p.partiler.filter(x => r3(x.sayilan - x._kalan) !== 0);
+              if (!farklar.length && !p.fazla) { toast('Fark yok, stok zaten doğru.'); return; }
+              const ozet = farklar.map(x => `• ${x._ad}: <b>${x.sayilan - x._kalan > 0 ? '+' : ''}${fmtNum(r3(x.sayilan - x._kalan))} ${esc(m.birim)}</b>`).join('<br>') +
+                (p.fazla ? `<br>• Yeni parti (kayıtsız fazla): <b>+${fmtNum(fazla)} ${esc(m.birim)}</b>` : '');
+              if (!await confirmDialog(`Şu sayım farkları işlenecek:<br>${ozet}<br><br>Onaylıyor musunuz?`, { okLabel: 'İşle' })) return false;
+              p.partiler = p.partiler.map(({ parti_id, sayilan }) => ({ parti_id, sayilan }));
             } else {
               p.miktar = sayiAlan($('#sd-miktar').value, 'Miktar', { min: 0.001 });
               p.parti_id = $('#sd-parti').value || null;
               if (!aciklama) throw new Error('Açıklama yazın');
+              if (tur === 'iade') {
+                if (!p.parti_id) throw new Error('İade edilen partiyi (faturayı) seçin');
+                p.belge_no = $('#sd-belge').value.trim();
+                if (!p.belge_no) throw new Error('İade belgesi numarasını yazın');
+                p.tutar = sayiAlan($('#sd-tutar').value, 'İade tutarı', { bos: null, min: 0, ondalik: 2 });
+              }
             }
-            const sonuc = await API.stokIslem(p);
-            toast(sonuc || 'Stok güncellendi');
-            if (onSaved) onSaved();
+            try {
+              const sonuc = await API.stokIslem(p);
+              toast(sonuc || 'Stok güncellendi');
+              if (onSaved) onSaved();
+            } catch (err) {
+              if (err.kod === 'SAYIM') { toast(err.message, 'err'); if (onSaved) onSaved(); return; }
+              throw err;
+            }
           }
         }
       ]
     });
-    $('#sd-tur').onchange = e => {
-      const say = e.target.value === 'sayim';
-      ['#sd-miktar-l', '#sd-parti-l'].forEach(s => $(s).classList.toggle('hidden', say));
-      ['#sd-say-l', '#sd-pno-l', '#sd-skt-l'].forEach(s => $(s).classList.toggle('hidden', !say));
+    const turDegisti = () => {
+      const tur = $('#sd-tur').value, say = tur === 'sayim', iade = tur === 'iade';
+      $('#sd-dus').classList.toggle('hidden', say);
+      $('#sd-say').classList.toggle('hidden', !say);
+      $('#sd-iade').classList.toggle('hidden', !iade);
       $('#sd-zorunlu').textContent = say ? '(isteğe bağlı)' : '*';
+      $('#sd-parti-lbl').textContent = iade ? 'İade edilen parti (fatura) *' : 'Hangi partiden';
+      $('#sd-parti').innerHTML = iade
+        ? '<option value="">— Parti seçin —</option>' + iadelik.map(x => `<option value="${x.id}">${pEtiket(x)}</option>`).join('')
+        : '<option value="">Otomatik (SKT\'si en yakın / geçmiş olandan başla)</option>' + acik.map(x => `<option value="${x.id}">${pEtiket(x)}</option>`).join('');
     };
+    $('#sd-tur').onchange = turDegisti;
+    turDegisti();
+    const ayni = $('#sd-ayni');
+    if (ayni) ayni.onclick = () => $$('[data-sayim]').forEach(i => {
+      if (!i.value.trim()) i.value = numIn(acik.find(x => x.id === i.dataset.sayim).kalan);
+    });
   }
 };
 

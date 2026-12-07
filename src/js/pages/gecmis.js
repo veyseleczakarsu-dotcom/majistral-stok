@@ -39,14 +39,17 @@ Pages.gecmis = {
       const s = list.filter(x => (iptal || x.durum === 'aktif') &&
         (!a || [x.ad, x.hasta, x.kullanici, x.aciklama, '#' + x.no].some(v => lower(v).includes(a))));
       const ak = s.filter(x => x.durum === 'aktif');
-      const top = f => ak.reduce((t, x) => t + Number(x[f] || 0), 0);
-      const maliyet = top('toplam_maliyet'), satis = top('satis_fiyati');
+      // Maliyeti eksik kayıtlar kâr toplamına katılmaz (kârı olduğundan yüksek gösterirler)
+      const tam = ak.filter(x => !x.maliyet_eksik), eksik = ak.length - tam.length;
+      const top = (f, l) => r2(l.reduce((t, x) => t + Number(x[f] || 0), 0));
+      const maliyet = top('toplam_maliyet', tam), satis = top('satis_fiyati', tam);
       $('#g-ozet', el).innerHTML = `
         <div class="stat"><div class="lbl">Majistral sayısı</div><div class="val">${ak.length}</div></div>
         <div class="stat"><div class="lbl">Toplam maliyet</div><div class="val">${fmtTL(maliyet)}</div></div>
-        <div class="stat"><div class="lbl">Toplam satış</div><div class="val">${fmtTL(satis)}</div></div>
-        <div class="stat"><div class="lbl">Toplam kâr</div><div class="val">${fmtTL(satis - maliyet)}</div>
-          <div class="small muted">${maliyet > 0 ? 'Maliyete göre ' + fmtPct((satis / maliyet - 1) * 100) : ''}</div></div>`;
+        <div class="stat"><div class="lbl">Toplam satış</div><div class="val">${fmtTL(top('satis_fiyati', ak))}</div></div>
+        <div class="stat ${eksik ? 'warn' : ''}"><div class="lbl">Toplam kâr</div><div class="val">${fmtTL(satis - maliyet)}</div>
+          <div class="small muted">${maliyet > 0 ? 'Maliyete göre ' + fmtPct((satis / maliyet - 1) * 100) : ''}
+            ${eksik ? `<br>${eksik} maliyeti eksik kayıt kâra katılmadı` : ''}</div></div>`;
       $('#g-body', el).innerHTML = s.length ? s.map(x => `
         <tr class="click ${x.durum === 'iptal' ? 'row-off' : ''}" data-id="${x.id}">
           <td>#${x.no}</td><td>${fmtDateTime(x.tarih)}</td>
@@ -76,7 +79,9 @@ const MajistralDetay = {
   async ac(id, onChanged) {
     const modal = openModal({ title: 'Majistral', body: '<div class="loading">Yükleniyor…</div>', wide: true });
     try {
-      const x = await API.majistral(id);
+      const [x, kullanilan] = await Promise.all([API.majistral(id), API.majistralPartileri(id)]);
+      const lotlar = maddeId => kullanilan.filter(h => h.madde_id === maddeId && h.tur === 'majistral')
+        .map(h => `${esc(h.parti_no || 'partisiz')} · SKT ${fmtDate(h.skt)} · ${fmtNum(-h.miktar)}`).join('<br>');
       const kar = Number(x.satis_fiyati) - Number(x.toplam_maliyet);
       $('.modal-head h2', modal.el).textContent = `#${x.no} · ${x.ad}`;
       modal.body.innerHTML = `
@@ -90,16 +95,16 @@ const MajistralDetay = {
           <div><div class="lbl">Hazırlayan</div><div class="val small">${esc(x.kullanici || '–')}</div></div>
         </div>
         <div class="tbl-wrap"><table class="tbl">
-          <thead><tr><th>Madde</th><th class="num">Miktar</th><th class="num">Birim fiyat (o günkü son alış)</th><th class="num">Tutar</th></tr></thead>
+          <thead><tr><th>Madde</th><th>Kullanılan parti (kullanım anındaki no / SKT)</th><th class="num">Miktar</th><th class="num">Birim fiyat (o günkü son alış)</th><th class="num">Tutar</th></tr></thead>
           <tbody>${x.majistral_kalemleri.map(k => `
-            <tr><td>${esc(k.maddeler.ad)}</td><td class="num">${fmtNum(k.miktar)} ${esc(k.maddeler.birim)}</td>
+            <tr><td>${esc(k.maddeler.ad)}</td><td class="small">${lotlar(k.madde_id) || '–'}</td><td class="num">${fmtNum(k.miktar)} ${esc(k.maddeler.birim)}</td>
               <td class="num">${fmtTLd(k.birim_fiyat)}</td><td class="num">${fmtTL(k.tutar)}</td></tr>`).join('')}</tbody>
           <tfoot>
-            <tr><td colspan="3">Malzeme maliyeti</td><td class="num">${fmtTL(x.malzeme_maliyeti)}</td></tr>
-            <tr><td colspan="3">Ek maliyet</td><td class="num">${fmtTL(x.ek_maliyet)}</td></tr>
-            <tr><td colspan="3">Toplam maliyet</td><td class="num">${fmtTL(x.toplam_maliyet)}</td></tr>
-            <tr><td colspan="3">Satış fiyatı${x.kar_orani !== null ? ` (kâr oranı ${fmtPct(x.kar_orani)})` : ''}</td><td class="num">${fmtTL(x.satis_fiyati)}</td></tr>
-            <tr><td colspan="3">Kâr</td><td class="num ${kar < 0 ? 'txt-err' : 'txt-ok'}">${fmtTL(kar)}</td></tr>
+            <tr><td colspan="4">Malzeme maliyeti</td><td class="num">${fmtTL(x.malzeme_maliyeti)}</td></tr>
+            <tr><td colspan="4">Ek maliyet</td><td class="num">${fmtTL(x.ek_maliyet)}</td></tr>
+            <tr><td colspan="4">Toplam maliyet</td><td class="num">${fmtTL(x.toplam_maliyet)}</td></tr>
+            <tr><td colspan="4">Satış fiyatı${x.kar_orani !== null ? ` (kâr oranı ${fmtPct(x.kar_orani)})` : ''}</td><td class="num">${fmtTL(x.satis_fiyati)}</td></tr>
+            <tr><td colspan="4">Kâr</td><td class="num ${kar < 0 ? 'txt-err' : 'txt-ok'}">${fmtTL(kar)}</td></tr>
           </tfoot></table></div>
         ${x.hazirlanan_miktar > 0 ? `<p class="hint">1 ${esc(x.hazirlanan_birim || 'birim')} maliyeti: ${fmtTLd(x.toplam_maliyet / x.hazirlanan_miktar)}</p>` : ''}
         ${x.aciklama ? `<p class="hint">Açıklama: ${esc(x.aciklama)}</p>` : ''}`;
@@ -135,7 +140,11 @@ const MajistralIptal = {
           const neden = $('#mi-neden').value.trim();
           if (!tur) throw new Error('Kayıt hatası mı, hazırlanmış mı seçin');
           if (!neden) throw new Error('İptal nedenini yazın');
-          await API.majistralIptal(x.id, tur === 'hata', neden);
+          // Stoğa geri ekleme ayrıca onaylanır: hazırlanmış ürünün malzemesi yanlışlıkla stoğa dönmesin
+          if (tur === 'hata' && !await confirmDialog(`<b>#${x.no} ${esc(x.ad)}</b> için kullanılan malzemeler stoğa <b>geri eklenecek</b>.<br><br>
+              Bu majistral <b>hiç hazırlanmadı</b> mı (malzemeler kaplarından alınmadı / karıştırılmadı)? Hazırlandıysa "Vazgeç" deyip
+              "Hazırlandı ama verilmedi"yi seçin.`, { okLabel: 'Evet, hiç hazırlanmadı', danger: true, title: 'Stoğa geri ekleme onayı' })) return false;
+          await API.majistralIptal(x.id, tur === 'hata', neden, tur === 'hata');
           toast(tur === 'hata' ? 'Majistral iptal edildi, malzemeler stoğa geri eklendi' : 'Majistral iptal edildi (malzemeler stoğa dönmedi)');
           onDone();
         } }

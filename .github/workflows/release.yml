@@ -41,6 +41,8 @@ jobs:
   yayinla:
     needs: derle
     runs-on: ubuntu-latest
+    # GitHub > Settings > Environments > "yayin": istenirse yalnızca main dalına izin ve onaylayıcı eklenebilir
+    environment: yayin
     permissions:
       contents: write
     steps:
@@ -62,11 +64,32 @@ jobs:
           for f in *" "*; do [ -e "$f" ] && mv -v "$f" "${f// /-}"; done
           cd ..
           ls -la dist
-          grep -q "version: $SURUM" dist/latest.yml || { echo "latest.yml surumu uyusmuyor"; exit 1; }
-          # latest.yml'de adı geçen her dosya gerçekten yüklenecek mi?
-          for u in $(grep -E '^\s*(- )?url:|^path:' dist/latest.yml | awk '{print $NF}' | sort -u); do
-            [ -f "dist/$u" ] || { echo "latest.yml'deki dosya yok: $u"; exit 1; }
-          done
+          # latest.yml YAML olarak okunur: sürüm birebir aynı mı, adı geçen her dosya var mı,
+          # boyutu ve SHA-512 özeti tutuyor mu? Tutmazsa yayın yapılmaz.
+          python3 -c "import yaml" 2>/dev/null || pip install --quiet pyyaml
+          SURUM="$SURUM" python3 - <<'PY'
+          import base64, hashlib, os, sys, yaml
+          y = yaml.safe_load(open('dist/latest.yml', encoding='utf-8'))
+          surum = os.environ['SURUM']
+          if str(y.get('version')) != surum:
+              sys.exit(f"latest.yml surumu ({y.get('version')}) package.json ({surum}) ile ayni degil")
+          dosyalar = list(y.get('files') or [])
+          if y.get('path'):
+              dosyalar.append({'url': y['path'], 'sha512': y.get('sha512')})
+          if not dosyalar:
+              sys.exit('latest.yml icinde dosya yok')
+          for d in dosyalar:
+              yol = os.path.join('dist', d['url'])
+              if not os.path.isfile(yol):
+                  sys.exit(f"latest.yml'deki dosya yok: {d['url']}")
+              veri = open(yol, 'rb').read()
+              ozet = base64.b64encode(hashlib.sha512(veri).digest()).decode()
+              if d.get('sha512') and d['sha512'] != ozet:
+                  sys.exit(f"SHA-512 tutmuyor: {d['url']}")
+              if d.get('size') and int(d['size']) != len(veri):
+                  sys.exit(f"Boyut tutmuyor: {d['url']}")
+              print('dogrulandi:', d['url'], len(veri))
+          PY
           gh release create "v$SURUM" dist/*.exe dist/*.blockmap dist/latest.yml \
             --repo "$GITHUB_REPOSITORY" --title "$SURUM" --notes "Majistral Stok $SURUM" --target "$GITHUB_SHA"
 

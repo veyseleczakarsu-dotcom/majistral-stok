@@ -195,7 +195,9 @@ const Personel = {
     $('#aktif-personel').textContent = p.ad + (p.yonetici ? ' (yönetici)' : '');
     $('#personel-kilit').classList.add('hidden');
     this.sonEtkinlik = Date.now();
+    this.sonYenileme = Date.now();
     App.yenile();
+    setTimeout(() => Bekleyen.kontrol(), 300);
   },
 
   baglan() {
@@ -204,15 +206,22 @@ const Personel = {
       const p = b && Store.personeller.find(x => x.id === b.dataset.id);
       if (p) this.dene(p);
     };
+    // İlk personel yönetici olur ve PIN'i zorunludur (PIN'siz yönetici olamaz)
     const ekle = async () => {
       const ad = $('#pk-ad').value.trim();
       if (!ad) return toast('Personel adını yazın', 'err');
+      const pin = await pinSor({ title: 'Yönetici PIN\'i', mesaj: `${ad} yönetici olacak. 4-6 haneli bir PIN belirleyin.` });
+      if (pin === null) return;
+      const tekrar = await pinSor({ title: 'Yönetici PIN\'i', mesaj: 'PIN\'i tekrar girin' });
+      if (tekrar === null) return;
+      if (pin !== tekrar) return toast('PIN\'ler aynı değil', 'err');
       try {
-        const id = await API.personelIlkEkle(ad);
+        const id = await API.personelIlkEkle(ad, pin);
         await this.yukle();
         $('#pk-ad').value = '';
         const p = Store.personeller.find(x => x.id === id);
-        if (p && await this.dene(p)) toast(`${ad} yönetici olarak eklendi. Ayarlar'dan kendinize PIN belirleyin.`);
+        const token = p && await API.personelGiris(p.id, pin);
+        if (token) { this.sec(p, token); toast(`${ad} yönetici olarak eklendi.`); }
       } catch (e) { toast(e.message, 'err'); }
     };
     $('#pk-ekle-btn').onclick = ekle;
@@ -222,12 +231,60 @@ const Personel = {
       this.goster();
     };
 
-    ['pointerdown', 'keydown'].forEach(t => window.addEventListener(t, () => { this.sonEtkinlik = Date.now(); }, { passive: true }));
+    // Kullanıldığı sürece sunucudaki oturum da canlı tutulur (yönetici işlemleri 20 dk boşta kalan oturumu kabul etmez)
+    ['pointerdown', 'keydown'].forEach(t => window.addEventListener(t, () => {
+      this.sonEtkinlik = Date.now();
+      if (Store.oturum && Date.now() - (this.sonYenileme || 0) > 4 * 60 * 1000) {
+        this.sonYenileme = Date.now();
+        API.oturumYenile().catch(() => {});
+      }
+    }, { passive: true }));
     setInterval(() => {
       if (Store.personel && Date.now() - this.sonEtkinlik > KILIT_SURESI_MS) {
         this.goster('15 dakika işlem yapılmadığı için ekran kilitlendi. Devam etmek için kim olduğunuzu seçin.');
       }
     }, 30 * 1000);
+  }
+};
+
+/* Sonucu belirsiz kalan kayıt (yanıt gelmeden bağlantı koptu ya da program kapandı).
+   İşlem kimliği ve içerik, sunucu "kaydedildi" diyene kadar bu bilgisayarda saklanır.
+   Program yeniden açılınca sunucuya sorulur: kaydedilmişse bildirilir, değilse form
+   AYNI işlem kimliğiyle geri açılır (iki kez kaydedilmez). */
+const Bekleyen = {
+  ANAHTAR: 'bekleyen_islem',
+  oku() { try { return JSON.parse(localStorage.getItem(this.ANAHTAR) || 'null'); } catch { return null; } },
+  kaydet(tur, veri) {
+    try { localStorage.setItem(this.ANAHTAR, JSON.stringify({ tur, veri, t: Date.now(), personel: Store.personel })); } catch { /* yer yoksa */ }
+  },
+  temizle(islemId) {
+    const b = this.oku();
+    if (b && (!islemId || b.veri?.islem_id === islemId)) localStorage.removeItem(this.ANAHTAR);
+  },
+  // Sunucu kesin bir hata döndürdüyse kayıt yapılmamıştır; ağ hatasında belirsizdir
+  sonuc(err, islemId) { if (err?.kod !== 'AG') this.temizle(islemId); },
+  kontrolEdildi: false,
+  async kontrol() {
+    if (this.kontrolEdildi) return;   // yalnızca program açılışında
+    this.kontrolEdildi = true;
+    const b = this.oku();
+    if (!b?.veri?.islem_id) return;
+    const ad = b.tur === 'majistral' ? 'majistral' : 'fatura';
+    try {
+      const id = b.tur === 'majistral' ? await API.majistralVarMi(b.veri.islem_id) : await API.faturaVarMi(b.veri.islem_id);
+      if (id) { this.temizle(); toast(`Bağlantı kopmadan önce gönderilen ${ad} kaydı sunucuda kayıtlı (tekrar girmeyin).`); return; }
+    } catch { this.kontrolEdildi = false; return; }   // sunucuya ulaşılamadı: sonra tekrar
+    const zaman = fmtDateTime(new Date(b.t).toISOString());
+    if (b.tur === 'fatura_duzelt') {
+      this.temizle();
+      toast(`${zaman} tarihli fatura düzeltmesi sunucuya ulaşmamış; gerekiyorsa yeniden düzeltin.`, 'err');
+      return;
+    }
+    const ok = await confirmDialog(`${zaman} tarihinde ${esc(b.personel || '')} tarafından gönderilen bir ${ad} kaydı sunucuya ulaşmamış
+      (bağlantı kopmuş ya da program kapanmış). Formu aynı bilgilerle açıp kontrol ederek kaydetmek ister misiniz?`,
+      { okLabel: 'Formu aç', cancelLabel: 'Sil' });
+    if (!ok) { this.temizle(); return; }
+    App.go(b.tur === 'majistral' ? 'majistral' : 'faturaYeni', { taslak: b.veri });
   }
 };
 

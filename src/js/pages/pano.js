@@ -12,12 +12,15 @@ Pages.pano = {
     const aktif = maddeler.filter(m => m.aktif);
     const kritik = aktif.filter(m => m.kritik);
     const skt = aktif
-      .filter(m => Number(m.stok) > 0 && m.en_yakin_skt && daysUntil(m.en_yakin_skt) <= gun)
-      .sort((a, b) => parseDate(a.en_yakin_skt) - parseDate(b.en_yakin_skt));
+      .filter(m => Number(m.stok) > 0 && ((m.en_yakin_skt && daysUntil(m.en_yakin_skt) <= gun) || Number(m.skt_eksik_stok) > 0))
+      .sort((a, b) => (parseDate(a.en_yakin_skt) || 0) - (parseDate(b.en_yakin_skt) || 0));
     const stokDegeri = aktif.reduce((s, m) => s + Number(m.stok_degeri || 0), 0);
     const maj = buAy.filter(x => x.durum === 'aktif');
-    const majMaliyet = maj.reduce((s, x) => s + Number(x.toplam_maliyet || 0), 0);
-    const majSatis = maj.reduce((s, x) => s + Number(x.satis_fiyati || 0), 0);
+    // Maliyeti eksik kayıtlar kâra katılmaz
+    const tamMaj = maj.filter(x => !x.maliyet_eksik);
+    const majMaliyet = r2(tamMaj.reduce((s, x) => s + Number(x.toplam_maliyet || 0), 0));
+    const majSatis = r2(tamMaj.reduce((s, x) => s + Number(x.satis_fiyati || 0), 0));
+    const eksikMaj = maj.length - tamMaj.length;
 
     el.innerHTML = `
       <div class="cards">
@@ -26,7 +29,7 @@ Pages.pano = {
         <div class="stat ${skt.length ? 'warn' : ''}"><div class="lbl">SKT'si ${gun} gün içinde dolan / geçmiş</div><div class="val">${skt.length}</div></div>
         <div class="stat"><div class="lbl">Bu ay hazırlanan majistral</div><div class="val">${maj.length}</div></div>
         <div class="stat"><div class="lbl">Bu ay majistral kârı</div><div class="val">${fmtTL(majSatis - majMaliyet)}</div>
-          <div class="small muted">Maliyet ${fmtTL(majMaliyet)} · Satış ${fmtTL(majSatis)}</div></div>
+          <div class="small muted">Maliyet ${fmtTL(majMaliyet)} · Satış ${fmtTL(majSatis)}${eksikMaj ? `<br>${eksikMaj} maliyeti eksik kayıt hariç` : ''}</div></div>
       </div>
       <div class="grid-2">
         <div class="card">
@@ -45,7 +48,7 @@ Pages.pano = {
           <tbody>${skt.length ? skt.map(m => `
             <tr class="click" data-madde="${m.id}"><td>${esc(m.ad)}</td>
               <td class="num">${fmtNum(m.stok)} ${esc(m.birim)}</td>
-              <td>${sktTag(m.en_yakin_skt, gun)}</td></tr>`).join('') : emptyRow(3, 'Yaklaşan SKT yok')}
+              <td>${sktTag(m.en_yakin_skt, gun)}${Number(m.skt_eksik_stok) > 0 ? ` <span class="tag err">${fmtNum(m.skt_eksik_stok)} ${esc(m.birim)} SKT girilmemiş</span>` : ''}</td></tr>`).join('') : emptyRow(3, 'Yaklaşan SKT yok')}
           </tbody></table>
         </div>
       </div>
