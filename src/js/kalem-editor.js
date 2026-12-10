@@ -96,6 +96,14 @@ function KalemEditor({ rows = [], onChange = () => {}, stokKontrol = true } = {}
       update();
     }
   });
+  // Madde alanına barkod okutulursa maddenin adı yazılır
+  tbody.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || !e.target.matches('[data-f=ad]') || !barkodGibi(e.target.value)) return;
+    e.preventDefault();
+    const b = Store.barkodBul(e.target.value);
+    if (b?.madde) { e.target.value = b.madde.ad; update(); $('[data-f=miktar]', e.target.closest('tr'))?.focus(); }
+    else toast('Bu barkod hiçbir maddeye kayıtlı değil', 'err');
+  });
   // Son satırın miktarında Enter → yeni satır
   tbody.addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.target.matches('[data-f=miktar]') && e.target.closest('tr') === tbody.lastElementChild) {

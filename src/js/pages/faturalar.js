@@ -186,6 +186,11 @@ Pages.faturaYeni = {
       </div>
       <div class="card">
         <h3>Kalemler</h3>
+        ${kisitli ? '' : `<div class="barkod-kutu">
+          <label>Barkod okut<input class="in" id="fy-barkod" autocomplete="off" placeholder="Ambalajdaki barkodu / karekodu okutun"></label>
+          <span class="small muted">Kayıtlı barkodda madde kendiliğinden gelir; aynı barkodu tekrar okutmak adedi artırır.
+            Karekoddaki SKT ve parti no da okunur. Yeni barkodda maddeyi bir kez seçin; kaydedince barkod o maddeye bağlanır.</span>
+        </div>`}
         <p class="hint">Faturadaki her satırı girin. <b>Ambalaj içeriği</b>: bir kutu/şişede kaç g, ml veya adet olduğu (ör. 500 g'lık 2 kavanoz → adet 2, içerik 500).
           <b>MF</b>: bedelsiz gelen (mal fazlası) ambalaj adedi; maliyet ücretli + bedelsiz toplam miktara dağıtılır.
           <b>Ambalaj fiyatı</b>: bir ambalajın KDV hariç fiyatı. Sayılarda ondalık için virgül kullanın (2,5); <b>binlik ayırıcı kullanmayın</b> (1250 yazın, 1.250 değil).
@@ -210,7 +215,7 @@ Pages.faturaYeni = {
     const satirEkle = () => {
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td><input class="in" data-f="ad" list="dl-maddeler" placeholder="Madde adı…"></td>
+        <td><input class="in" data-f="ad" list="dl-maddeler" placeholder="Madde adı ya da barkod…"><div class="small muted" data-c="barkod"></div></td>
         <td data-c="birim"></td>
         <td><input class="in num" data-f="adet" inputmode="decimal" value="1"></td>
         <td><input class="in num" data-f="mf" inputmode="decimal" value="0" style="min-width:50px"></td>
@@ -226,6 +231,45 @@ Pages.faturaYeni = {
       return tr;
     };
     const doldur = (tr, v) => Object.entries(v).forEach(([f, x]) => { const i = $(`[data-f=${f}]`, tr); if (i) i.value = x ?? ''; });
+    const barkodGoster = tr => {
+      const kod = tr.dataset.barkod;
+      const bilinen = kod && Store.barkodlar.has(kod);
+      $('[data-c=barkod]', tr).innerHTML = kod ? `▮ ${esc(kod.replace(/^0+(?=\d{13}$)/, ''))}${bilinen ? '' : ' <span class="tag warn">yeni barkod</span>'}` : '';
+    };
+
+    // Barkod okutuldu: kayıtlıysa madde, ambalaj içeriği, SKT ve parti no doldurulur;
+    // aynı barkod + parti + SKT ile satır varsa adet 1 artar. Hedef satır verilirse ona yazılır.
+    const barkodIsle = (ham, hedef = null) => {
+      const b = Store.barkodBul(ham);
+      if (!b) { toast('Barkod okunamadı', 'err'); return null; }
+      if (!hedef) {
+        const ayni = $$('tr', tbody).find(tr => tr.dataset.barkod === b.kod &&
+          $('[data-f=parti]', tr).value.trim() === (b.parti || $('[data-f=parti]', tr).value.trim()) &&
+          $('[data-f=skt]', tr).value === (b.skt || $('[data-f=skt]', tr).value));
+        if (ayni) {
+          const adet = $('[data-f=adet]', ayni);
+          const n = parseNum(adet.value);
+          adet.value = numIn((Number.isFinite(n) ? n : 0) + 1);
+          kirli = true; hesapla();
+          ayni.classList.add('row-flash'); setTimeout(() => ayni.classList.remove('row-flash'), 600);
+          return ayni;
+        }
+        hedef = $$('tr', tbody).find(tr => !$('[data-f=ad]', tr).value.trim()) || satirEkle();
+      }
+      hedef.dataset.barkod = b.kod;
+      const v = { ad: b.madde ? b.madde.ad : '' };
+      if (b.icerik) v.icerik = numIn(b.icerik);
+      if (b.skt) v.skt = b.skt;
+      if (b.parti) v.parti = b.parti;
+      doldur(hedef, v);
+      barkodGoster(hedef);
+      kirli = true; hesapla();
+      if (!b.madde) {
+        toast('Bu barkod kayıtlı değil: madde adını yazın ya da listeden seçin. Kaydedince barkod o maddeye bağlanacak.');
+        $('[data-f=ad]', hedef).focus();
+      }
+      return hedef;
+    };
 
     const ham = tr => {
       const v = f => $(`[data-f=${f}]`, tr).value;
@@ -263,6 +307,10 @@ Pages.faturaYeni = {
         return s;
       }
       if (!s.skt && sktGerekli(r)) throw new Error(`${ad}: SKT girin (bu madde için zorunlu)`);
+      const kb = r.tr.dataset.barkod && Store.barkodlar.get(r.tr.dataset.barkod);
+      if (kb && kb.madde_id !== r.madde?.id) {
+        throw new Error(`${ad}: okutulan barkod "${Store.maddeById(kb.madde_id)?.ad || 'başka bir'}" maddesine kayıtlı. Madde adını değiştirdiyseniz satırı silip barkodu yeniden okutun.`);
+      }
       if (r.madde && !r.madde.aktif) throw new Error(`${ad}: madde pasif durumda`);
       return s;
     };
@@ -309,6 +357,25 @@ Pages.faturaYeni = {
     });
     $$('.card input', el).forEach(i => i.addEventListener('input', () => { kirli = true; }));
     $('#fy-ekle', el).onclick = () => { $('[data-f=ad]', satirEkle()).focus(); };
+    const barkodKutu = $('#fy-barkod', el);
+    if (barkodKutu) barkodKutu.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const v = barkodKutu.value;
+      barkodKutu.value = '';
+      if (!v.trim()) return;
+      const tr = barkodIsle(v);
+      if (tr && $('[data-f=ad]', tr).value) barkodKutu.focus();
+    });
+    // Madde adı alanına barkod okutulursa da yakala
+    tbody.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || !e.target.matches('[data-f=ad]') || !barkodGibi(e.target.value)) return;
+      e.preventDefault();
+      const tr = e.target.closest('tr');
+      const v = e.target.value;
+      e.target.value = '';
+      barkodIsle(v, tr);
+    });
     $('#fy-iptal', el).onclick = () => App.go('faturalar');
 
     const baslikDoldur = b => {
@@ -340,6 +407,7 @@ Pages.faturaYeni = {
           icerik: numIn(k.ambalaj_icerik), fiyat: numIn(k.ambalaj_fiyat, 4), isk: numIn(k.iskonto_orani, 2), kdv: numIn(k.kdv_orani, 2),
           parti: k.parti_no || '', skt: k.skt || '' });
         if (!k.madde_id) { hesapla(); const sel = $('[data-f=birim]', tr); if (sel) sel.value = k.yeni_birim || 'g'; }
+        if (k.barkod) { tr.dataset.barkod = k.barkod; barkodGoster(tr); }
       });
     } else {
       satirEkle(); satirEkle(); satirEkle();
@@ -422,6 +490,7 @@ Pages.faturaYeni = {
             ...baslik, islem_id: islemId,
             kalemler: kalemler.map(({ r, s }) => ({
               ...(r.madde ? { madde_id: r.madde.id } : { yeni_ad: r.ad, yeni_birim: r.yeniBirim }),
+              ...(r.tr.dataset.barkod ? { barkod: r.tr.dataset.barkod } : {}),
               ambalaj_adedi: s.adet, mf_adedi: s.mf, ambalaj_icerik: s.icerik, ambalaj_fiyat: s.fiyat,
               iskonto_orani: s.isk, kdv_orani: s.kdv,
               parti_no: s.parti, skt: s.skt || null
@@ -437,6 +506,7 @@ Pages.faturaYeni = {
         kirli = false;
         toast(d ? 'Fatura düzeltildi' : 'Fatura kaydedildi, stoklar güncellendi');
         Store.tedarikcileriYukle();
+        Store.maddeleriYukle().catch(() => {});   // yeni barkodlar / maddeler
         App.go('faturalar');
       } catch (err) {
         if (gonderilen) Bekleyen.sonuc(err, islemId);

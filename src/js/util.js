@@ -78,6 +78,63 @@ const kalanOran = oran => { const n = 10000 - Math.round(Number(oran) * 100); re
 
 const r2 = n => carpYuvarla(2, Number(n) || 0);
 const r3 = n => carpYuvarla(3, Number(n) || 0);
+/*
+ * Barkod okuma. Barkod okuyucu klavye gibi yazar ve sonuna Enter basar.
+ *  - Düz barkod (EAN-13, EAN-8, UPC, GTIN-14): rakamlar 14 haneye 0 ile tamamlanır (sunucuyla aynı)
+ *  - GS1 (karekod / GS1-128): (01) GTIN, (17) SKT, (10) parti no, (21) seri no okunur
+ * Döner: { kod, skt, parti } ya da geçersizse null
+ */
+function barkodNorm(s) {
+  const b = String(s || '').replace(/\s/g, '').toUpperCase();
+  return /^\d+$/.test(b) && [8, 12, 13, 14].includes(b.length) ? b.padStart(14, '0') : b;
+}
+function gs1Tarih(t) {
+  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(t);
+  if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] > 31) return null;
+  const yil = 2000 + +m[1], ay = +m[2];
+  // GS1'de gün 00 ise ayın son günü kastedilir
+  const gun = +m[3] || new Date(yil, ay, 0).getDate();
+  return `${yil}-${String(ay).padStart(2, '0')}-${String(gun).padStart(2, '0')}`;
+}
+function barkodCoz(ham) {
+  let s = String(ham || '').trim().replace(/^\][A-Za-z]\d/, '');   // tarayıcı ön eki (]d2, ]C1)
+  if (!s) return null;
+  const GS = '\x1d';
+  s = s.replace(/[()]/g, m => m === '(' ? GS : '').replace(/^\x1d/, '');   // "(01)…(17)…" yazımı
+  if (/^01\d{14}/.test(s) && s.length > 16) {
+    const sonuc = { kod: barkodNorm(s.slice(2, 16)), skt: null, parti: null };
+    let i = 16;
+    const SABIT = { '11': 6, '13': 6, '15': 6, '17': 6 };
+    while (i < s.length) {
+      if (s[i] === GS) { i++; continue; }
+      const ai = s.slice(i, i + 2);
+      i += 2;
+      if (SABIT[ai]) {
+        const v = s.slice(i, i + SABIT[ai]); i += SABIT[ai];
+        if (ai === '17') sonuc.skt = gs1Tarih(v);
+        continue;
+      }
+      // Değişken uzunluklu alan: GS'ye ya da sona kadar. GS yoksa sonraki geçerli "17YYAAGG" alanında bölünür.
+      let son = s.indexOf(GS, i);
+      if (son < 0) son = s.length;
+      const re = /17(\d{6})(?=$|10|21|\x1d)/g;
+      re.lastIndex = i + 1;
+      for (let m; (m = re.exec(s)) && m.index < son;) {
+        if (gs1Tarih(m[1])) { son = m.index; break; }
+        re.lastIndex = m.index + 1;
+      }
+      const v = s.slice(i, son); i = son;
+      if (ai === '10') sonuc.parti = v.slice(0, 20);
+      else if (!['21', '30', '37', '24', '91', '92'].includes(ai.slice(0, 2))) break;   // bilinmeyen alan: dur
+    }
+    return sonuc;
+  }
+  const kod = barkodNorm(s.replace(/\x1d/g, ''));
+  return /^[0-9A-Z\-.]{4,48}$/.test(kod) ? { kod, skt: null, parti: null } : null;
+}
+// Bir metin barkod gibi mi görünüyor? (madde adı alanına okutulduysa yakalamak için)
+const barkodGibi = s => /^\s*(\][A-Za-z]\d)?(\d{8,14}|01\d{14}.+)\s*$/.test(String(s || ''));
+
 const yeniIslemId = () => (crypto.randomUUID ? crypto.randomUUID()
   : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }));
 

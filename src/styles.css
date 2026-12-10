@@ -155,3 +155,12 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color:
 .pin-in { font-size: 22px; letter-spacing: 8px; text-align: center; }
 .uyari { background: var(--warn-soft); border: 1px solid #f1d48a; color: var(--warn); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
 .in:disabled { background: #eef1f4; color: var(--muted); cursor: not-allowed; }
+
+/* Barkod okutma */
+.barkod-kutu { display: flex; gap: 14px; align-items: flex-end; margin: 4px 0 10px; padding: 10px 12px;
+  border: 1px dashed var(--line); border-radius: 8px; }
+.barkod-kutu label { flex: 0 0 360px; margin: 0; }
+.barkod-kutu .small { flex: 1; }
+.tbl tr.row-flash td { background: var(--primary-soft); transition: background .2s; }
+.barkod-liste { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.barkod-liste .tag { display: inline-flex; gap: 6px; align-items: center; }

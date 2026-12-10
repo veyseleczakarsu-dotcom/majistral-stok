@@ -18,7 +18,7 @@ Pages.stok = {
 
     el.innerHTML = `
       <div class="filters">
-        <label>Ara<input class="in" id="s-ara" placeholder="Madde adı…"></label>
+        <label>Ara<input class="in" id="s-ara" placeholder="Madde adı ya da barkod okutun…"></label>
         <label>Göster<select id="s-filtre">
           <option value="aktif">Aktif maddeler</option>
           <option value="stokta">Stokta olanlar</option>
@@ -41,8 +41,10 @@ Pages.stok = {
     const ara = $('#s-ara', el), filtre = $('#s-filtre', el);
     const ciz = () => {
       const a = lower(ara.value);
+      const bk = barkodGibi(ara.value) ? Store.barkodBul(ara.value) : null;   // okutulan barkodun maddesi
       const f = filtre.value;
       const list = Store.maddeler.filter(m => {
+        if (bk) return bk.madde?.id === m.id;
         if (a && !lower(m.ad).includes(a)) return false;
         const stok = Number(m.stok);
         switch (f) {
@@ -183,7 +185,15 @@ const StokDetay = {
           <button class="btn" data-a="duzenle">Düzenle</button>
           <button class="btn" data-a="duzelt" ${Yetki.attr()}>Stok işlemi (fire / imha / iade / sayım)</button>
           <button class="btn ${m.aktif ? 'danger' : ''}" data-a="aktif" ${Yetki.attr()}>${m.aktif ? 'Pasife al' : 'Aktifleştir'}</button>
+          <button class="btn" data-a="birlestir" ${Yetki.attr()} title="Aynı malzeme için yanlışlıkla açılmış başka bir maddeyi buna kat">Başka maddeyi buna birleştir…</button>
           ${!partiler.length ? `<button class="btn danger" data-a="sil" ${Yetki.attr()}>Sil</button>` : ''}
+        </div>
+        <h3>Barkodlar</h3>
+        <div class="barkod-liste">${Store.maddeBarkodlari(m.id).map(b => `<span class="tag">▮ ${esc(b.barkod.replace(/^0+(?=\d{13}$)/, ''))}${b.ambalaj_icerik ? ' · ' + fmtNum(b.ambalaj_icerik) + ' ' + esc(m.birim) : ''}
+            ${Yetki.yonetici() ? `<button class="icon-btn" data-bsil="${esc(b.barkod)}" title="Barkodu kaldır">×</button>` : ''}</span>`).join('') || '<span class="muted small">Barkod yok. Faturada okutulan barkod kendiliğinden eklenir.</span>'}</div>
+        <div class="form-grid cols-3" style="margin-bottom:16px">
+          <label>Barkod ekle<input class="in" id="sd-barkod" autocomplete="off" placeholder="Okutun ya da yazıp Enter"></label>
+          <label>Bu ambalajın içeriği (${esc(m.birim)}, isteğe bağlı)<input class="in num" id="sd-bicerik" inputmode="decimal"></label>
         </div>
         <h3>Partiler</h3>
         <div class="tbl-wrap"><table class="tbl">
@@ -211,7 +221,24 @@ const StokDetay = {
               <td class="small muted">${esc(h.kullanici || '')}</td></tr>`).join('') : emptyRow(6, 'Hareket yok')}
           </tbody></table></div>`;
 
+      $('#sd-barkod', modal.body).addEventListener('keydown', async e => {
+        if (e.key !== 'Enter' || !e.target.value.trim()) return;
+        e.preventDefault();
+        try {
+          const c = barkodCoz(e.target.value);
+          if (!c) throw new Error('Barkod okunamadı');
+          const icerik = sayiAlan($('#sd-bicerik', modal.body).value, 'Ambalaj içeriği', { bos: null, min: 0.001 });
+          await API.barkodBagla(c.kod, m.id, icerik);
+          toast('Barkod eklendi'); degisti = true; yenile();
+        } catch (err) { toast(err.message, 'err'); }
+      });
       modal.body.onclick = async e => {
+        const bsil = e.target.closest('[data-bsil]')?.dataset.bsil;
+        if (bsil) {
+          if (!Yetki.kontrol()) return;
+          try { await API.barkodSil(bsil); toast('Barkod kaldırıldı'); degisti = true; yenile(); } catch (err) { toast(err.message, 'err'); }
+          return;
+        }
         const skt = e.target.closest('[data-skt]')?.dataset.skt;
         if (skt) return SktGir.ac(m, partiler.find(p => p.id === skt), () => { degisti = true; yenile(); });
         const a = e.target.closest('[data-a]')?.dataset.a;
@@ -220,6 +247,7 @@ const StokDetay = {
         try {
           if (a === 'duzenle') MaddeForm.ac(m, () => { degisti = true; yenile(); });
           if (a === 'duzelt') await StokDuzelt.ac(m, () => { degisti = true; yenile(); });
+          if (a === 'birlestir') Birlestir.ac(m, () => { degisti = true; yenile(); });
           if (a === 'aktif') {
             await API.maddeDurum(m.id, !m.aktif);
             degisti = true; toast(m.aktif ? 'Madde pasife alındı' : 'Madde aktifleştirildi'); yenile();
@@ -233,6 +261,32 @@ const StokDetay = {
     };
 
     try { await yenile(); } catch (e) { modal.body.innerHTML = `<div class="empty txt-err">${esc(e.message)}</div>`; }
+  }
+};
+
+/* Aynı malzeme için açılmış başka bir maddeyi bu maddeye birleştirme (yönetici) */
+const Birlestir = {
+  ac(hedef, onSaved) {
+    const adaylar = Store.maddeler.filter(x => x.id !== hedef.id && x.birim === hedef.birim)
+      .sort((a, b) => a.ad.localeCompare(b.ad, 'tr'));
+    if (!adaylar.length) return toast(`Birimi ${hedef.birim} olan başka madde yok`, 'err');
+    openModal({
+      title: `Birleştir → ${hedef.ad}`,
+      body: `<p>Seçtiğiniz maddenin <b>tüm partileri, stok hareketleri, faturalardaki ve majistrallerdeki kayıtları, şablon satırları ve barkodları</b>
+          <b>${esc(hedef.ad)}</b> maddesine taşınır; seçilen madde silinir. Stok miktarları toplanır. Geri alınamaz.</p>
+        <label>Buna katılacak (silinecek) madde<select id="bl-kaynak"><option value="">— Seçin —</option>
+          ${adaylar.map(x => `<option value="${x.id}">${esc(x.ad)} · ${fmtNum(x.stok)} ${esc(x.birim)}${x.aktif ? '' : ' (pasif)'}</option>`).join('')}</select></label>
+        <p class="hint">Yalnızca aynı birimdeki (${esc(hedef.birim)}) maddeler listelenir. Hangi adın kalacağını seçmek için doğru adlı maddenin detayından birleştirin.</p>`,
+      actions: [{ label: 'Vazgeç', cls: 'ghost' }, { label: 'Birleştir', cls: 'danger', onClick: async () => {
+        const id = $('#bl-kaynak').value;
+        if (!id) throw new Error('Birleştirilecek maddeyi seçin');
+        const k = Store.maddeById(id);
+        if (!await confirmDialog(`<b>${esc(k.ad)}</b> maddesi <b>${esc(hedef.ad)}</b> içine katılıp silinecek. Emin misiniz?`, { okLabel: 'Birleştir', danger: true })) return false;
+        await API.maddeBirlestir(id, hedef.id);
+        toast(`"${k.ad}" → "${hedef.ad}" birleştirildi`);
+        onSaved();
+      } }]
+    });
   }
 };
 

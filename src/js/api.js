@@ -83,6 +83,10 @@ const ertesiGun = s => { const d = parseDate(s); d.setDate(d.getDate() + 1); ret
 const API = {
   // --- Maddeler / stok ---
   maddeler: () => hepsi(() => sb.from('v_stok').select('*').order('ad').order('id')),
+  barkodlar: () => hepsi(() => sb.from('madde_barkodlari').select('barkod, madde_id, ambalaj_icerik').order('barkod')),
+  barkodBagla: (kod, maddeId, icerik) => rpc('barkod_bagla', { p_barkod: kod, p_madde: maddeId, p_icerik: icerik ?? null, p_oturum: ot() }),
+  barkodSil: kod => rpc('barkod_sil', { p_barkod: kod, p_oturum: ot() }),
+  maddeBirlestir: (kaynak, hedef) => rpc('madde_birlestir', { p_kaynak: kaynak, p_hedef: hedef, p_oturum: ot() }),
   maddeKaydet: m => rpc('madde_kaydet', { p: { ...m, oturum: ot() } }),
   maddeDurum: (id, aktif) => rpc('madde_durum', { p_id: id, p_aktif: aktif, p_oturum: ot() }),
   maddeSil: id => rpc('madde_sil', { p_id: id, p_oturum: ot() }),
@@ -195,8 +199,11 @@ const Store = {
     return Number.isFinite(g) && g >= 0 ? g : 90;
   },
 
+  barkodlar: new Map(),   // barkod → { madde_id, ambalaj_icerik }
   async maddeleriYukle() {
-    this.maddeler = await API.maddeler();
+    const [maddeler, barkodlar] = await Promise.all([API.maddeler(), API.barkodlar().catch(() => null)]);
+    this.maddeler = maddeler;
+    if (barkodlar) this.barkodlar = new Map(barkodlar.map(b => [b.barkod, b]));
     $('#dl-maddeler').innerHTML = this.maddeler.filter(m => m.aktif)
       .map(m => `<option value="${esc(m.ad)}">${esc(m.birim)}</option>`).join('');
     return this.maddeler;
@@ -206,6 +213,14 @@ const Store = {
     return a ? this.maddeler.find(m => lower(m.ad) === a) || null : null;
   },
   maddeById(id) { return this.maddeler.find(m => m.id === id) || null; },
+  // Okutulan barkodun maddesi (yoksa madde: null)
+  barkodBul(ham) {
+    const c = barkodCoz(ham);
+    if (!c) return null;
+    const b = this.barkodlar.get(c.kod);
+    return { ...c, madde: b ? this.maddeById(b.madde_id) : null, icerik: b?.ambalaj_icerik ?? null };
+  },
+  maddeBarkodlari(id) { return [...this.barkodlar.values()].filter(b => b.madde_id === id); },
 
   async tedarikcileriYukle() {
     try {
