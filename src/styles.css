@@ -164,3 +164,18 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color:
 .tbl tr.row-flash td { background: var(--primary-soft); transition: background .2s; }
 .barkod-liste { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .barkod-liste .tag { display: inline-flex; gap: 6px; align-items: center; }
+
+/* Etiket yazdırma */
+#yazdir-alan { display: none; }
+@media print {
+  body.yazdiriliyor > *:not(#yazdir-alan) { display: none !important; }
+  body.yazdiriliyor { background: #fff; }
+  body.yazdiriliyor #yazdir-alan { display: block; }
+  #yazdir-alan.a4 { display: flex !important; flex-wrap: wrap; gap: 3mm; }
+  #yazdir-alan.a4 .etiket { width: 46mm; height: 27mm; border: 0.2mm dashed #bbb; }
+  #yazdir-alan.tek .etiket { width: 50mm; height: 30mm; page-break-after: always; break-after: page; }
+  .etiket { box-sizing: border-box; padding: 1.5mm 2mm; display: flex; flex-direction: column; align-items: center; overflow: hidden; }
+  .etiket-ad { font: 600 8pt Arial, sans-serif; text-align: center; max-height: 7mm; overflow: hidden; line-height: 1.1; }
+  .etiket svg { width: 40mm; height: auto; flex: 1; min-height: 0; }
+  .etiket-alt { font: 7pt Arial, sans-serif; }
+}

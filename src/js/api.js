@@ -85,6 +85,7 @@ const API = {
   maddeler: () => hepsi(() => sb.from('v_stok').select('*').order('ad').order('id')),
   barkodlar: () => hepsi(() => sb.from('madde_barkodlari').select('barkod, madde_id, ambalaj_icerik').order('barkod')),
   barkodBagla: (kod, maddeId, icerik) => rpc('barkod_bagla', { p_barkod: kod, p_madde: maddeId, p_icerik: icerik ?? null, p_oturum: ot() }),
+  barkodOlustur: (maddeId, icerik) => rpc('barkod_olustur', { p_madde: maddeId, p_icerik: icerik ?? null, p_oturum: ot() }),
   barkodSil: kod => rpc('barkod_sil', { p_barkod: kod, p_oturum: ot() }),
   maddeBirlestir: (kaynak, hedef) => rpc('madde_birlestir', { p_kaynak: kaynak, p_hedef: hedef, p_oturum: ot() }),
   maddeKaydet: m => rpc('madde_kaydet', { p: { ...m, oturum: ot() } }),

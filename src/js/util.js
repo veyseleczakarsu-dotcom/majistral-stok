@@ -135,6 +135,46 @@ function barkodCoz(ham) {
 // Bir metin barkod gibi mi görünüyor? (madde adı alanına okutulduysa yakalamak için)
 const barkodGibi = s => /^\s*(\][A-Za-z]\d)?(\d{8,14}|01\d{14}.+)\s*$/.test(String(s || ''));
 
+/* EAN-13 barkodu SVG olarak çizer (etiket yazdırmak için). kod: 13 hane */
+function ean13Svg(kod, { yukseklik = 50 } = {}) {
+  const L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+  const R = ['1110010', '1100110', '1101100', '1000010', '1011100', '1001110', '1010000', '1000100', '1001000', '1110100'];
+  const G = R.map(r => [...r].reverse().join(''));
+  const PARITE = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
+  const d = String(kod).split('').map(Number);
+  let bit = '101';
+  for (let i = 1; i <= 6; i++) bit += (PARITE[d[0]][i - 1] === 'L' ? L : G)[d[i]];
+  bit += '01010';
+  for (let i = 7; i <= 12; i++) bit += R[d[i]];
+  bit += '101';
+  const uzun = i => i < 3 || (i >= 45 && i < 50) || i >= 92;   // kılavuz çizgiler uzun
+  let cizgi = '';
+  for (let i = 0; i < bit.length; i++) {
+    if (bit[i] === '1') cizgi += `<rect x="${i + 9}" y="0" width="1" height="${uzun(i) ? yukseklik + 5 : yukseklik}"/>`;
+  }
+  const yazi = (x, t) => `<text x="${x}" y="${yukseklik + 12}" font-size="11" font-family="Arial" text-anchor="middle">${t}</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 113 ${yukseklik + 14}" preserveAspectRatio="xMidYMid meet">${cizgi}` +
+    yazi(4, d[0]) + yazi(9 + 3 + 21, String(kod).slice(1, 7)) + yazi(9 + 50 + 21, String(kod).slice(7)) + '</svg>';
+}
+const ean13Mi = kod => /^\d{13}$/.test(kod) &&
+  (10 - String(kod).slice(0, 12).split('').reduce((t, c, i) => t + Number(c) * (i % 2 ? 3 : 1), 0) % 10) % 10 === Number(kod[12]);
+
+/* Etiket yazdırma: etiketler = [{ ad, kod, alt }] ; boyut 'a4' (sayfaya çoklu) ya da 'etiket' (50×30 mm, tek tek) */
+function etiketYazdir(etiketler, boyut = 'a4') {
+  let alan = document.getElementById('yazdir-alan');
+  if (!alan) { alan = document.createElement('div'); alan.id = 'yazdir-alan'; document.body.appendChild(alan); }
+  let sayfa = document.getElementById('yazdir-sayfa');
+  if (!sayfa) { sayfa = document.createElement('style'); sayfa.id = 'yazdir-sayfa'; document.head.appendChild(sayfa); }
+  sayfa.textContent = boyut === 'etiket' ? '@page { size: 50mm 30mm; margin: 0; }' : '@page { size: A4; margin: 8mm; }';
+  alan.className = boyut === 'etiket' ? 'tek' : 'a4';
+  alan.innerHTML = etiketler.map(e => `<div class="etiket"><div class="etiket-ad">${esc(e.ad)}</div>
+    ${ean13Svg(e.kod)}${e.alt ? `<div class="etiket-alt">${esc(e.alt)}</div>` : ''}</div>`).join('');
+  document.body.classList.add('yazdiriliyor');
+  const bitir = () => { document.body.classList.remove('yazdiriliyor'); window.removeEventListener('afterprint', bitir); };
+  window.addEventListener('afterprint', bitir);
+  setTimeout(() => { window.print(); setTimeout(bitir, 1000); }, 50);
+}
+
 const yeniIslemId = () => (crypto.randomUUID ? crypto.randomUUID()
   : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }));
 

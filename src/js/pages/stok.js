@@ -190,10 +190,12 @@ const StokDetay = {
         </div>
         <h3>Barkodlar</h3>
         <div class="barkod-liste">${Store.maddeBarkodlari(m.id).map(b => `<span class="tag">▮ ${esc(b.barkod.replace(/^0+(?=\d{13}$)/, ''))}${b.ambalaj_icerik ? ' · ' + fmtNum(b.ambalaj_icerik) + ' ' + esc(m.birim) : ''}
+            ${ean13Mi(b.barkod.replace(/^0(?=\d{13}$)/, '')) ? `<button class="btn sm ghost" data-etiket="${esc(b.barkod)}" title="Etiket yazdır">🖨 Etiket</button>` : ''}
             ${Yetki.yonetici() ? `<button class="icon-btn" data-bsil="${esc(b.barkod)}" title="Barkodu kaldır">×</button>` : ''}</span>`).join('') || '<span class="muted small">Barkod yok. Faturada okutulan barkod kendiliğinden eklenir.</span>'}</div>
         <div class="form-grid cols-3" style="margin-bottom:16px">
           <label>Barkod ekle<input class="in" id="sd-barkod" autocomplete="off" placeholder="Okutun ya da yazıp Enter"></label>
           <label>Bu ambalajın içeriği (${esc(m.birim)}, isteğe bağlı)<input class="in num" id="sd-bicerik" inputmode="decimal"></label>
+          <div style="align-self:end"><button class="btn" data-a="bolustur" title="Ambalajında barkod olmayan malzeme için programın kendi barkodunu üretir">Barkod oluştur</button></div>
         </div>
         <h3>Partiler</h3>
         <div class="tbl-wrap"><table class="tbl">
@@ -233,6 +235,8 @@ const StokDetay = {
         } catch (err) { toast(err.message, 'err'); }
       });
       modal.body.onclick = async e => {
+        const etk = e.target.closest('[data-etiket]')?.dataset.etiket;
+        if (etk) return EtiketYazdir.ac(m, etk.replace(/^0(?=\d{13}$)/, ''));
         const bsil = e.target.closest('[data-bsil]')?.dataset.bsil;
         if (bsil) {
           if (!Yetki.kontrol()) return;
@@ -247,6 +251,14 @@ const StokDetay = {
         try {
           if (a === 'duzenle') MaddeForm.ac(m, () => { degisti = true; yenile(); });
           if (a === 'duzelt') await StokDuzelt.ac(m, () => { degisti = true; yenile(); });
+          if (a === 'bolustur') {
+            const icerik = sayiAlan($('#sd-bicerik', modal.body).value, 'Ambalaj içeriği', { bos: null, min: 0.001 });
+            const kod = await API.barkodOlustur(m.id, icerik);
+            degisti = true;
+            await yenile();
+            toast(`Barkod oluşturuldu: ${kod}`);
+            EtiketYazdir.ac(Store.maddeById(m.id) || m, kod);
+          }
           if (a === 'birlestir') Birlestir.ac(m, () => { degisti = true; yenile(); });
           if (a === 'aktif') {
             await API.maddeDurum(m.id, !m.aktif);
@@ -261,6 +273,30 @@ const StokDetay = {
     };
 
     try { await yenile(); } catch (e) { modal.body.innerHTML = `<div class="empty txt-err">${esc(e.message)}</div>`; }
+  }
+};
+
+/* Barkod etiketi yazdırma */
+const EtiketYazdir = {
+  ac(m, kod) {
+    openModal({
+      title: `Etiket yazdır — ${m.ad}`,
+      body: `<div style="max-width:260px;margin:0 auto 12px;text-align:center"><div class="small"><b>${esc(m.ad)}</b></div>${ean13Svg(kod)}</div>
+        <div class="form-grid">
+          <label>Kaç etiket<input class="in num" id="ey-adet" inputmode="numeric" value="1"></label>
+          <label>Kâğıt<select id="ey-boyut">
+            <option value="a4">A4 kâğıda (sayfada çok etiket)</option>
+            <option value="etiket">Etiket yazıcısı (50 × 30 mm, tek tek)</option></select></label>
+        </div>
+        <label>Etiket alt yazısı (isteğe bağlı)<input class="in" id="ey-alt" placeholder="Örn. 500 g · SKT 05/2028"></label>`,
+      actions: [{ label: 'Kapat', cls: 'ghost' }, { label: 'Yazdır', cls: 'primary', onClick: () => {
+        const adet = sayiAlan($('#ey-adet').value, 'Etiket adedi', { min: 1, max: 500, ondalik: 0 });
+        const e = { ad: m.ad, kod, alt: $('#ey-alt').value.trim() };
+        etiketYazdir(Array.from({ length: adet }, () => e), $('#ey-boyut').value);
+        try { localStorage.setItem('etiket_boyut', $('#ey-boyut').value); } catch { /* */ }
+      } }]
+    });
+    try { const b = localStorage.getItem('etiket_boyut'); if (b) $('#ey-boyut').value = b; } catch { /* */ }
   }
 };
 
